@@ -326,10 +326,7 @@ final class FinalFeatureUpdateTests: XCTestCase {
     }
 
     func testAllBundledReadingsHaveOnlyKanaSourcedApostrophes() throws {
-        let resourceDirectory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Kotoba/Resources")
+        let resourceDirectory = try XCTUnwrap(Bundle.main.resourceURL)
         let parser = CSVParser()
         var readingCount = 0
         var apostropheCount = 0

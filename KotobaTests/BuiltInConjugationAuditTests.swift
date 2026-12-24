@@ -160,10 +160,7 @@ final class BuiltInConjugationAuditTests: XCTestCase {
     }
 
     private func loadRows() throws -> [Row] {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Kotoba/Resources")
+        let root = try XCTUnwrap(Bundle.main.resourceURL)
         let parser = CSVParser()
         var result: [Row] = []
 

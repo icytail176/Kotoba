@@ -144,11 +144,8 @@ final class BuiltInWordBookStoreDiagnosticTests: XCTestCase {
         }
     }
 
-    private func resourceURL(_ fileName: String) -> URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Kotoba/Resources")
+    private func resourceURL(_ fileName: String) throws -> URL {
+        try XCTUnwrap(Bundle.main.resourceURL)
             .appendingPathComponent(fileName)
     }
 }

@@ -53,10 +53,7 @@ final class LearningPolishTests: XCTestCase {
     }
 
     func testEveryBundledPitchAccentTagHasASupportedFormalFormat() throws {
-        let resources = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Kotoba/Resources")
+        let resources = try XCTUnwrap(Bundle.main.resourceURL)
         var pitchTagCount = 0
 
         for definition in BuiltInWordBookDefinition.all {

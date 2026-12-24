@@ -19,10 +19,12 @@ enum KotobaRuntime {
 @main
 struct KotobaApp: App {
     init() {
+        #if !DEBUG
         guard !KotobaRuntime.isRunningTests else { return }
         Task.detached(priority: .utility) {
             LegacyCacheCleanupService.runIfNeeded()
         }
+        #endif
     }
 
     var body: some Scene {

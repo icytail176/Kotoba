@@ -41,7 +41,13 @@ enum KotobaStore {
             return URL(fileURLWithPath: override)
         }
 
-        return URL.applicationSupportDirectory
+        // Unsigned development runs may share Application Support with other apps.
+        #if DEBUG
+        let root = URL.applicationSupportDirectory.appendingPathComponent("Kotoba Dev", isDirectory: true)
+        #else
+        let root = URL.applicationSupportDirectory
+        #endif
+        return root
             .appendingPathComponent("Kotoba", isDirectory: true)
             .appendingPathComponent("Kotoba.store", isDirectory: false)
     }
@@ -63,10 +69,12 @@ enum KotobaStore {
                 at: configuration.url.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
+            #if !DEBUG
             try copyLegacyStoreFamilyIfNeeded(
                 from: legacyDefaultStoreURL,
                 to: configuration.url
             )
+            #endif
         } catch {
             throw KotobaStoreError.backupFailed(error)
         }

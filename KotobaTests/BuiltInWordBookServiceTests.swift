@@ -217,7 +217,7 @@ final class BuiltInWordBookServiceTests: XCTestCase {
         let parser = CSVParser()
 
         for definition in BuiltInWordBookDefinition.all {
-            let url = builtInResourceURL(for: definition)
+            let url = try builtInResourceURL(for: definition)
             let text = try String(contentsOf: url, encoding: .utf8)
             let table = try parser.parse(text)
 
@@ -244,10 +244,7 @@ final class BuiltInWordBookServiceTests: XCTestCase {
     }
 
     func testBundledEtymologySidecarHasStrictIndependentSchemaAndUniqueKeys() throws {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Kotoba/Resources/builtin_loanword_etymology.csv")
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "builtin_loanword_etymology", withExtension: "csv"))
         let table = try CSVParser().parse(String(contentsOf: url, encoding: .utf8))
         XCTAssertEqual(table.headers, BuiltInWordBookService.etymologyHeaders)
         XCTAssertEqual(table.rows.count, 836)
@@ -413,7 +410,7 @@ final class BuiltInWordBookServiceTests: XCTestCase {
             $0.fields[0] == "テレビ" && $0.fields[1] == "テレビ"
         })
 
-        let resourceDirectory = builtInResourceURL(for: n5Definition).deletingLastPathComponent()
+        let resourceDirectory = try XCTUnwrap(Bundle.main.resourceURL)
         let sidecarTable = try parser.parse(String(
             contentsOf: resourceDirectory.appendingPathComponent("builtin_loanword_etymology.csv"),
             encoding: .utf8
@@ -567,10 +564,7 @@ final class BuiltInWordBookServiceTests: XCTestCase {
 
     func testBundledSampleCSVDoesNotUseLeadingWaveHeadwordMarker() throws {
         let parser = CSVParser()
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Kotoba/Resources/sample_kotoba_vocabulary.csv")
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "sample_kotoba_vocabulary", withExtension: "csv"))
         let table = try parser.parse(String(contentsOf: url, encoding: .utf8))
 
         XCTAssertEqual(table.headers, BuiltInWordBookService.requiredHeaders)
@@ -628,7 +622,7 @@ final class BuiltInWordBookServiceTests: XCTestCase {
         let container = try makeInMemoryTestContainer()
         let context = container.mainContext
         let userDefaults = try makeSeedDefaults()
-        let resourceDirectory = builtInResourceURL(for: BuiltInWordBookDefinition.all[0]).deletingLastPathComponent()
+        let resourceDirectory = try XCTUnwrap(Bundle.main.resourceURL)
         let service = BuiltInWordBookService(
             dataProvider: { definition in
                 try Data(contentsOf: self.builtInResourceURL(for: definition))
@@ -1227,11 +1221,8 @@ final class BuiltInWordBookServiceTests: XCTestCase {
         XCTAssertEqual(userDefaults.integer(forKey: AppSettings.builtInWordBookSeedVersionKey), BuiltInWordBookService.builtInVocabularyVersion)
     }
 
-    private func builtInResourceURL(for definition: BuiltInWordBookDefinition) -> URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Kotoba/Resources")
+    private func builtInResourceURL(for definition: BuiltInWordBookDefinition) throws -> URL {
+        try XCTUnwrap(Bundle.main.resourceURL)
             .appendingPathComponent(definition.fileName)
     }
 

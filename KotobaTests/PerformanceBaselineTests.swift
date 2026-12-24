@@ -27,10 +27,7 @@ final class PerformanceBaselineTests: XCTestCase {
 
     func testBuiltInSeedPhaseProfileOnTemporaryDiskStores() throws {
         let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let resourceDirectory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Kotoba/Resources", isDirectory: true)
+        let resourceDirectory = try XCTUnwrap(Bundle.main.resourceURL)
         var runs: [[String: Double]] = []
 
         for _ in 0..<5 {
@@ -150,10 +147,7 @@ final class PerformanceBaselineTests: XCTestCase {
     private func benchmarkBuiltIn(now: Date) throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "KotobaPerformanceBaseline"))
         defaults.removePersistentDomain(forName: "KotobaPerformanceBaseline")
-        let resourceDirectory = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Kotoba/Resources", isDirectory: true)
+        let resourceDirectory = try XCTUnwrap(Bundle.main.resourceURL)
         let service = BuiltInWordBookService(
             dataProvider: { definition in
                 try Data(contentsOf: resourceDirectory.appendingPathComponent(definition.fileName))

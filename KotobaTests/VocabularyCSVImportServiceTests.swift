@@ -598,17 +598,10 @@ final class VocabularyCSVImportServiceTests: XCTestCase {
     }
 
     private func bundledSampleCSVURL(file: StaticString = #filePath, line: UInt = #line) throws -> URL {
-        let testsDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let url = testsDirectory
-            .deletingLastPathComponent()
-            .appendingPathComponent("Kotoba/Resources/sample_kotoba_vocabulary.csv")
-
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            XCTFail("Missing bundled sample CSV at \(url.path)", file: file, line: line)
-            throw CocoaError(.fileNoSuchFile)
-        }
-
-        return url
+        try XCTUnwrap(
+            Bundle.main.url(forResource: "sample_kotoba_vocabulary", withExtension: "csv"),
+            "Missing sample CSV in the test host", file: file, line: line
+        )
     }
 
     private func wordsMatching(
