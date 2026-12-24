@@ -437,7 +437,6 @@ final class StudySessionViewModel: ObservableObject {
         }
     }
     func cancelSession() {
-        session = nil
         resetSessionMemory()
         flowState = .cancelled
     }
@@ -605,6 +604,7 @@ final class StudySessionViewModel: ObservableObject {
     }
 
     private func resetSessionMemory() {
+        session = nil
         currentIndex = 0
         isAnswerVisible = false
         isSubmittingRating = false
@@ -627,6 +627,9 @@ final class StudySessionViewModel: ObservableObject {
 
     private func resolveWordBook(id: UUID?, context: ModelContext) throws -> WordBook? {
         guard let id else { return nil }
-        return try context.fetch(FetchDescriptor<WordBook>()).first { $0.id == id }
+        guard let book = try WordBookService().fetchWordBook(id: id, in: context) else {
+            throw WordBookValidationError.notFound
+        }
+        return book
     }
 }

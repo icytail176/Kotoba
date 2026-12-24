@@ -135,6 +135,37 @@ final class WordBookServiceTests: XCTestCase {
         XCTAssertEqual(try context.fetch(FetchDescriptor<ReviewLog>()).count, 0)
     }
 
+    func testDeleteBookPreservesUnrelatedProgressAndHistory() throws {
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        let target = WordBook(name: "待删除")
+        let other = WordBook(name: "保留")
+        let removed = makeWord("水", reading: "みず", wordBook: target, state: .review, reviewCount: 1)
+        let retained = makeWord("火", reading: "ひ", wordBook: other, state: .review, reviewCount: 2)
+        let unlinked = LearningProgress(state: .review, reviewCount: 3)
+        let log = ReviewLog(
+            rating: .good, previousState: .review, nextState: .review,
+            previousIntervalDays: 2, nextIntervalDays: 4, scheduledDueAt: Date()
+        )
+        let progressID = unlinked.id
+        let logID = log.id
+        context.insert(target)
+        context.insert(other)
+        context.insert(removed)
+        context.insert(retained)
+        context.insert(unlinked)
+        context.insert(log)
+        try context.save()
+
+        try service.deleteWordBook(target, in: context)
+        let fresh = ModelContext(container)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<VocabularyWord>()).map(\.id), [retained.id])
+        let progress = try fresh.fetch(FetchDescriptor<LearningProgress>())
+        XCTAssertEqual(progress.count, 2)
+        XCTAssertEqual(progress.first { $0.id == progressID }?.reviewCount, 3)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<ReviewLog>()).map(\.id), [logID])
+    }
+
     func testBuiltInWordBookCannotBeDeletedOrRenamed() throws {
         let container = try makeInMemoryTestContainer()
         let context = container.mainContext

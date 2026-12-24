@@ -48,7 +48,14 @@ struct HomeSearchService {
             })
             partOfSpeechDescriptor.fetchLimit = candidateLimit
 
-            let textWords = try context.fetch(textDescriptor)
+            var textWords = try context.fetch(textDescriptor)
+            if textWords.count == candidateLimit {
+                // Broad meaning matches can fill the candidate window before an exact hit is fetched.
+                let exact = FetchDescriptor<VocabularyWord>(predicate: #Predicate { word in
+                    !word.isArchived && (word.japanese == trimmedQuery || word.kana == trimmedQuery)
+                })
+                textWords.append(contentsOf: try context.fetch(exact))
+            }
             let partOfSpeechWords = try context.fetch(partOfSpeechDescriptor)
             PerformanceTrace.fetch("Home search text fetch", count: textWords.count)
             PerformanceTrace.fetch("Home search partOfSpeech fetch", count: partOfSpeechWords.count)

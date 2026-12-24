@@ -50,6 +50,27 @@ final class ImportQualityAndEditorPreviewTests: XCTestCase {
         XCTAssertTrue(report.makeCSVReport().contains("severity,lineNumber,expression,reason"))
     }
 
+    func testOtherBookWarningRequiresSameReadingAndDifferentBook() throws {
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        let target = WordBook(name: "目标")
+        let other = WordBook(name: "其他")
+        context.insert(target)
+        context.insert(other)
+        insertWord(expression: "今日", reading: "きょう", context: context, wordBook: target)
+        insertWord(expression: "今日", reading: "こんにち", context: context, wordBook: other)
+        try context.save()
+        let preview = try VocabularyCSVImportService().makePreview(
+            from: csvData("expression,reading,meaningChinese\n今日,きょう,今天\n今日,こんにち,如今"),
+            fileName: "readings.csv", context: context, targetWordBook: target
+        )
+        let report = try VocabularyImportQualityService().makeReport(
+            preview: preview, context: context, targetWordBook: target
+        )
+        XCTAssertEqual(report.issues.filter { $0.reason.contains("其他词书") }.compactMap(\.lineNumber), [3])
+        XCTAssertEqual(report.issues.filter { $0.reason.contains("当前导入目标") }.compactMap(\.lineNumber), [2])
+    }
+
     func testEditorPreviewRecognizesConjugationAndDoesNotWriteCache() throws {
         let container = try makeInMemoryTestContainer()
         let context = container.mainContext

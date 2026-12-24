@@ -56,6 +56,25 @@ final class HomeSearchServiceTests: XCTestCase {
         XCTAssertEqual(suggestions.first?.wordID, exact.id)
     }
 
+    func testExactExpressionSurvivesManyPartialMatches() throws {
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        let book = WordBook(name: "搜索")
+        context.insert(book)
+        // Every meaning matches every query; only one expression is an exact match.
+        let terms = (0..<45).map { String(format: "単語%02d", $0) }
+        let meaning = terms.joined(separator: " ")
+        for term in terms {
+            context.insert(makeWord(term, reading: "たんご", meaning: meaning, wordBook: book))
+        }
+        try context.save()
+        let service = HomeSearchService()
+        let firstMatches = try terms.map { term in
+            try service.suggestions(in: context, query: term, currentWordBookID: book.id, limit: 1).first?.expression
+        }
+        XCTAssertEqual(firstMatches.compactMap { $0 }, terms)
+    }
+
     private func makeWord(
         _ expression: String,
         reading: String,

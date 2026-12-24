@@ -31,6 +31,29 @@ final class StudySessionViewModelTests: XCTestCase {
         super.tearDown()
     }
 
+    func testMissingSelectedBookDoesNotStartAnAllBooksSession() throws {
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        let now = makeDate(year: 2026, month: 6, day: 16, hour: 9)
+        let other = WordBook(name: "其他词书")
+        let word = makeWord("学生", state: .new, dueAt: now, createdAt: now)
+        word.wordBook = other
+        context.insert(other)
+        context.insert(word)
+        try context.save()
+
+        viewModel.loadSession(context: context, wordBookID: UUID(), now: now)
+        XCTAssertEqual(viewModel.flowState, .error)
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertNil(viewModel.currentWord)
+        XCTAssertNil(viewModel.session)
+        viewModel.loadSession(context: context, wordBookID: other.id, now: now)
+        XCTAssertEqual(viewModel.flowState, .flashcard)
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(viewModel.currentWord?.id, word.id)
+        XCTAssertFalse(context.hasChanges)
+    }
+
     func testNumberShortcutDoesNotSubmitBeforeAnswerIsVisible() throws {
         let container = try makeInMemoryTestContainer()
         let context = container.mainContext

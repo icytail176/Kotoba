@@ -11,11 +11,14 @@ import SwiftData
 
 enum KotobaBackupExportKind {
     case full
+    case rawCopy
 
     var successMessage: String {
         switch self {
         case .full:
             return "全部数据备份已导出。"
+        case .rawCopy:
+            return "原始数据已另存。请保留之前的备份，这份副本需要修复后才能恢复。"
         }
     }
 
@@ -23,6 +26,8 @@ enum KotobaBackupExportKind {
         switch self {
         case .full:
             return "Kotoba_Backup"
+        case .rawCopy:
+            return "Kotoba_RawData"
         }
     }
 }
@@ -33,6 +38,7 @@ final class SettingsViewModel: ObservableObject {
     @Published var backupDocument: KotobaBackupDocument?
     @Published var isExporterPresented = false
     @Published var isBackupExporterPresented = false
+    @Published var backupExportWarning: String?
     @Published var isBackupImporterPresented = false
     @Published var isBackupImportConfirmationPresented = false
     @Published var backupImportStrategy: KotobaBackupImportStrategy = .merge
@@ -87,18 +93,26 @@ final class SettingsViewModel: ObservableObject {
 
     func prepareFullBackupExport(context: ModelContext) {
         backupExportTask?.cancel()
+        backupDocument = nil
+        backupExportWarning = nil
+        successMessage = nil
+        errorMessage = nil
         do {
             let snapshot = try backupService.makeBackup(in: context)
             backupExportTask = Task { [weak self, snapshot] in
                 do {
-                    let data = try await Task.detached(priority: .userInitiated) {
-                        try KotobaBackupService.encodeBackupSnapshot(snapshot)
+                    let (data, warning) = try await Task.detached(priority: .userInitiated) { () -> (Data, String?) in
+                        do {
+                            return (try KotobaBackupService().encodeFullBackup(snapshot), nil)
+                        } catch let issue as KotobaBackupValidationError {
+                            return (try KotobaBackupService.encodeBackupSnapshot(snapshot), issue.localizedDescription)
+                        }
                     }.value
                     guard !Task.isCancelled else { return }
                     self?.backupDocument = KotobaBackupDocument(data: data)
-                    self?.backupExportKind = .full
-                    self?.isBackupExporterPresented = true
-                    self?.errorMessage = nil
+                    self?.backupExportKind = warning == nil ? .full : .rawCopy
+                    self?.backupExportWarning = warning
+                    self?.isBackupExporterPresented = warning == nil
                 } catch {
                     guard !Task.isCancelled else { return }
                     self?.errorMessage = "备份导出失败：\(error.localizedDescription)"
@@ -109,7 +123,19 @@ final class SettingsViewModel: ObservableObject {
         }
     }
 
+    func confirmRawCopyExport() {
+        guard backupExportKind == .rawCopy, backupDocument != nil else { return }
+        backupExportWarning = nil
+        isBackupExporterPresented = true
+    }
+
+    func cancelRawCopyExport() {
+        backupExportWarning = nil
+        backupDocument = nil
+    }
+
     func handleBackupExportCompletion(_ result: Result<URL, Error>) {
+        backupDocument = nil
         switch result {
         case .success:
             successMessage = backupExportKind.successMessage

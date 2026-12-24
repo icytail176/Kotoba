@@ -26,7 +26,7 @@ struct StudyStatisticsService {
         let store = StudyStatisticsSnapshotStore(modelContainer: container)
         let signature = try await store.signature()
 
-        if let cached = await Self.cache.snapshot(signature: signature) {
+        if let cached = await Self.cache.snapshot(in: container, signature: signature) {
             return cached
         }
 
@@ -37,7 +37,7 @@ struct StudyStatisticsService {
             wordCount: input.words.count,
             usedCache: false
         )
-        await Self.cache.store(snapshot, signature: signature)
+        await Self.cache.store(snapshot, in: container, signature: signature)
         return snapshot
     }
 
@@ -47,10 +47,11 @@ struct StudyStatisticsService {
 }
 
 private actor StudyStatisticsMemoryCache {
+    private weak var container: ModelContainer?
     private var cached: (signature: String, snapshot: StudyStatisticsSnapshot)?
 
-    func snapshot(signature: String) -> StudyStatisticsSnapshot? {
-        guard let cached, cached.signature == signature else { return nil }
+    func snapshot(in container: ModelContainer, signature: String) -> StudyStatisticsSnapshot? {
+        guard self.container === container, let cached, cached.signature == signature else { return nil }
         return StudyStatisticsSnapshot(
             input: cached.snapshot.input,
             logCount: cached.snapshot.logCount,
@@ -59,7 +60,8 @@ private actor StudyStatisticsMemoryCache {
         )
     }
 
-    func store(_ snapshot: StudyStatisticsSnapshot, signature: String) {
+    func store(_ snapshot: StudyStatisticsSnapshot, in container: ModelContainer, signature: String) {
+        self.container = container
         cached = (signature, snapshot)
     }
 

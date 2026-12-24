@@ -9,6 +9,27 @@ import XCTest
 
 final class StudyStatisticsCalculatorTests: XCTestCase {
     @MainActor
+    func testSnapshotCacheIsScopedToTheDatabaseEvenWhenTimestampsMatch() async throws {
+        let first = try makeInMemoryTestContainer()
+        let second = try makeInMemoryTestContainer()
+        let timestamp = Date(timeIntervalSinceReferenceDate: 1_234)
+        for (container, expression) in [(first, "水"), (second, "火")] {
+            container.mainContext.insert(VocabularyWord(
+                japanese: expression, kana: expression, chineseMeaning: expression,
+                jlptLevel: "N5", updatedAt: timestamp
+            ))
+            try container.mainContext.save()
+        }
+        let service = StudyStatisticsService()
+        _ = try await service.makeSnapshot(in: first)
+        let snapshot = try await service.makeSnapshot(in: second)
+        XCTAssertEqual(snapshot.input.words.map(\.expression), ["火"])
+        XCTAssertFalse(snapshot.usedCache)
+        let repeated = try await service.makeSnapshot(in: second)
+        XCTAssertTrue(repeated.usedCache)
+    }
+
+    @MainActor
     func testServiceReadsCompleteCoreHistory() async throws {
         let container = try makeInMemoryTestContainer()
         let context = container.mainContext
@@ -71,6 +92,43 @@ final class StudyStatisticsCalculatorTests: XCTestCase {
         )
 
         XCTAssertEqual(result.currentStreakDays, 45)
+    }
+
+    func testOutOfOrderAndDuplicateLogsPreserveLifetimeAndPeriodCounts() throws {
+        let calendar = try makeCalendar()
+        let now = try makeDate(day: 12, calendar: calendar)
+        let word = makeWord(id: UUID())
+        let today = makeLog(wordID: word.id, at: now, state: .review, rating: .again)
+        let old = makeLog(wordID: word.id, at: try addDays(-8, to: now, calendar: calendar), state: .new)
+        let input = StudyStatisticsInput(logs: [today, today, old], words: [word])
+        let result = StudyStatisticsCalculator().calculate(input: input, calendar: calendar, now: now)
+
+        XCTAssertEqual(result.totalReviewCount, 2)
+        XCTAssertEqual(result.totalLearnedWordCount, 1)
+        XCTAssertEqual(result.periodNewlyLearnedWordCount, 0)
+        XCTAssertEqual(result.periodFormalReviewCount, 1)
+        XCTAssertEqual(result.todayReviewCount, 1)
+        XCTAssertEqual(result.topLapsedWords.first?.lapseCount, 1)
+    }
+
+    @MainActor
+    func testChangingRangesDuringAndAfterLoadingUsesLatestSelection() async throws {
+        let container = try makeInMemoryTestContainer()
+        let model = StatisticsViewModel()
+        let calendar = try makeCalendar()
+        let now = try makeDate(day: 12, calendar: calendar)
+        model.load(context: container.mainContext, calendar: calendar, now: now)
+        model.selectRange(.thirtyDays)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while model.isLoading && ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertEqual(model.statistics?.recentDailyActivity.count, 30)
+        model.selectRange(.sevenDays)
+        model.selectRange(.thirtyDays)
+        model.selectRange(.sevenDays)
+        while model.isLoading && ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(model.statistics?.selectedRange, .sevenDays)
+        XCTAssertEqual(model.statistics?.recentDailyActivity.count, 7)
     }
 
     func testHardestWordsAreLimitedToTen() throws {

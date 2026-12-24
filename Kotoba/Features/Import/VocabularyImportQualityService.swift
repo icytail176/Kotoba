@@ -67,37 +67,21 @@ struct VocabularyImportQualityReport: Equatable, Sendable {
     }
 
     func makeCSVReport() -> String {
-        let rows = issues.map { issue in
-            [
+        var csv = "severity,lineNumber,expression,reason"
+        for issue in issues {
+            csv.append("\n")
+            csv += CSVWriter.line([
                 issue.severity.title,
                 issue.lineNumber.map(String.init) ?? "",
                 issue.expression,
                 issue.reason
-            ]
+            ])
         }
-
-        return makeCSV(
-            headers: ["severity", "lineNumber", "expression", "reason"],
-            rows: rows
-        )
+        return csv
     }
 
     private func count(_ severity: VocabularyImportQualitySeverity) -> Int {
-        issues.filter { $0.severity == severity }.count
-    }
-
-    private func makeCSV(headers: [String], rows: [[String]]) -> String {
-        ([headers] + rows)
-            .map { row in row.map(escapedCSVField).joined(separator: ",") }
-            .joined(separator: "\n")
-    }
-
-    private func escapedCSVField(_ value: String) -> String {
-        guard value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r") else {
-            return value
-        }
-
-        return "\"\(value.replacingOccurrences(of: "\"", with: "\"\""))\""
+        issues.count { $0.severity == severity }
     }
 }
 
@@ -112,7 +96,19 @@ struct VocabularyImportQualityService {
         context: ModelContext,
         targetWordBook: WordBook? = nil
     ) throws -> VocabularyImportQualityReport {
-        let existingWords = try context.fetch(FetchDescriptor<VocabularyWord>())
+        // Compare exact expression/reading pairs once across books instead of scanning every word per row.
+        let expressions = Set(preview.rows.lazy.map(\.expression))
+        var otherReadings: [String: Set<String>] = [:]
+        if !expressions.isEmpty {
+            let targetID = targetWordBook?.id
+            var descriptor = FetchDescriptor<VocabularyWord>()
+            descriptor.relationshipKeyPathsForPrefetching = [\.wordBook]
+            for word in try context.fetch(descriptor) where expressions.contains(word.japanese) {
+                if word.wordBook?.id != targetID {
+                    otherReadings[word.japanese, default: []].insert(word.kana)
+                }
+            }
+        }
         var issues = preview.errors.map { error in
             VocabularyImportQualityIssue(
                 severity: .critical,
@@ -123,9 +119,12 @@ struct VocabularyImportQualityService {
         var conjugatableMissingValidDataCount = 0
 
         for row in preview.rows {
-            issues.append(contentsOf: qualityIssues(for: row, existingWords: existingWords, targetWordBook: targetWordBook))
-
-            if needsValidConjugation(row), !canGenerateLocalConjugation(row) {
+            let result = qualityIssues(
+                for: row,
+                existsInOtherBook: otherReadings[row.expression]?.contains(row.reading) == true
+            )
+            issues.append(contentsOf: result.issues)
+            if result.missingConjugation {
                 conjugatableMissingValidDataCount += 1
             }
         }
@@ -139,9 +138,8 @@ struct VocabularyImportQualityService {
 
     private func qualityIssues(
         for row: VocabularyImportRow,
-        existingWords: [VocabularyWord],
-        targetWordBook: WordBook?
-    ) -> [VocabularyImportQualityIssue] {
+        existsInOtherBook: Bool
+    ) -> (issues: [VocabularyImportQualityIssue], missingConjugation: Bool) {
         var issues: [VocabularyImportQualityIssue] = []
         let expression = row.expression
         let reading = row.reading
@@ -166,11 +164,12 @@ struct VocabularyImportQualityService {
             issues.append(issue(.warning, row, "当前导入目标中已存在相同 expression + reading。"))
         }
 
-        if hasDuplicateInOtherWordBook(row, existingWords: existingWords, targetWordBook: targetWordBook) {
+        if existsInOtherBook {
             issues.append(issue(.info, row, "其他词书中存在同名单词，请确认是否需要合并。"))
         }
 
-        if needsValidConjugation(row), !canGenerateLocalConjugation(row) {
+        let missingConjugation = tokens.contains(where: Self.conjugatableTokens.contains) && !canGenerateLocalConjugation(row)
+        if missingConjugation {
             issues.append(issue(.warning, row, "可活用词缺少明确活用类型，无法生成可信本地活用。"))
         }
 
@@ -197,7 +196,7 @@ struct VocabularyImportQualityService {
             issues.append(issue(.warning, row, "\(expression) 以 い 结尾，但常见为な形容词，请确认词性。"))
         }
 
-        return issues
+        return (issues, missingConjugation)
     }
 
     private func issue(
@@ -213,27 +212,11 @@ struct VocabularyImportQualityService {
         )
     }
 
-    private func hasDuplicateInOtherWordBook(
-        _ row: VocabularyImportRow,
-        existingWords: [VocabularyWord],
-        targetWordBook: WordBook?
-    ) -> Bool {
-        existingWords.contains { word in
-            word.japanese == row.expression
-                && word.kana == row.reading
-                && word.wordBook?.id != targetWordBook?.id
-        }
-    }
-
-    private func needsValidConjugation(_ row: VocabularyImportRow) -> Bool {
-        let tokens = tokenizer.tokens(from: row.partOfSpeech ?? "")
-        let conjugatableTokens: Set<String> = [
-            "动词", "動詞", "一段动词", "一段動詞", "五段动词", "五段動詞",
-            "サ变动词", "サ変動詞", "する动词", "する動詞", "カ变动词", "カ変動詞",
-            "形容词", "形容詞", "い形容词", "い形容詞", "な形容词", "な形容詞"
-        ]
-        return tokens.contains { conjugatableTokens.contains($0) }
-    }
+    private static let conjugatableTokens: Set<String> = [
+        "动词", "動詞", "一段动词", "一段動詞", "五段动词", "五段動詞",
+        "サ变动词", "サ変動詞", "する动词", "する動詞", "カ变动词", "カ変動詞",
+        "形容词", "形容詞", "い形容词", "い形容詞", "な形容词", "な形容詞"
+    ]
 
     private func canGenerateLocalConjugation(_ row: VocabularyImportRow) -> Bool {
         let word = makePreviewWord(row)
@@ -250,15 +233,12 @@ struct VocabularyImportQualityService {
         )
     }
 
-    private func hasUnknownPartOfSpeech(_ tokens: [String]) -> Bool {
-        let knownTokens: Set<String> = [
-            "名词", "名詞", "动词", "動詞", "一段动词", "一段動詞", "五段动词", "五段動詞",
-            "サ变动词", "サ変動詞", "する动词", "する動詞", "カ变动词", "カ変動詞",
-            "い形容词", "い形容詞", "な形容词", "な形容詞", "形容词", "形容詞",
-            "副词", "副詞", "助词", "助詞", "感叹词", "感動詞", "连体词", "連体詞"
-        ]
+    private static let knownTokens = conjugatableTokens.union([
+        "名词", "名詞", "副词", "副詞", "助词", "助詞", "感叹词", "感動詞", "连体词", "連体詞"
+    ])
 
-        return tokens.contains { !knownTokens.contains($0) }
+    private func hasUnknownPartOfSpeech(_ tokens: [String]) -> Bool {
+        tokens.contains { !Self.knownTokens.contains($0) }
     }
 
     private func isKanaReading(_ reading: String) -> Bool {

@@ -41,7 +41,7 @@ struct VocabularyCSVExportService {
         )
         let words = try context.fetch(descriptor)
 
-        return makeCSV(from: words.map { word in
+        return makeCSV(from: words.lazy.map { word in
             VocabularyExportRow(
                 expression: word.japanese,
                 reading: word.kana,
@@ -55,11 +55,10 @@ struct VocabularyCSVExportService {
         })
     }
 
-    func makeCSV(from rows: [VocabularyExportRow]) -> String {
-        var lines = [Self.headers.joined(separator: ",")]
-
+    func makeCSV(from rows: some Sequence<VocabularyExportRow>) -> String {
+        var csv = Self.headers.joined(separator: ",") + "\n"
         for row in rows {
-            lines.append([
+            csv += CSVWriter.line([
                 row.expression,
                 row.reading,
                 row.meaningChinese,
@@ -68,21 +67,29 @@ struct VocabularyCSVExportService {
                 row.exampleChinese,
                 row.jlptLevel,
                 row.tags.joined(separator: ";")
-            ]
-            .map(escape)
-            .joined(separator: ","))
+            ])
+            csv.append("\n")
         }
-
-        return lines.joined(separator: "\n") + "\n"
+        return csv
     }
+}
 
-    private func escape(_ value: String) -> String {
-        let escapedValue = value.replacingOccurrences(of: "\"", with: "\"\"")
-        let requiresQuotes = escapedValue.contains(",")
-            || escapedValue.contains("\"")
-            || escapedValue.contains("\n")
-            || escapedValue.contains("\r")
-
-        return requiresQuotes ? "\"\(escapedValue)\"" : escapedValue
+enum CSVWriter {
+    static func line(_ fields: [String]) -> String {
+        var line = ""
+        for (index, field) in fields.enumerated() {
+            if index > 0 { line.append(",") }
+            // Delimiters are bytes, even in CRLF pairs or next to combining marks.
+            let bytes = field.utf8
+            let hasQuote = bytes.contains(UInt8(ascii: "\""))
+            if hasQuote || bytes.contains(UInt8(ascii: ",")) || bytes.contains(10) || bytes.contains(13) {
+                line.append("\"")
+                line += hasQuote ? field.replacingOccurrences(of: "\"", with: "\"\"", options: .literal) : field
+                line.append("\"")
+            } else {
+                line += field
+            }
+        }
+        return line
     }
 }

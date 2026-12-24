@@ -17,9 +17,7 @@ final class StatisticsViewModel: ObservableObject {
     private let service: StudyStatisticsService
     private let calculator: StudyStatisticsCalculator
     private var loadTask: Task<Void, Never>?
-    private var cachedInput: StudyStatisticsInput?
-    private var cachedCalendar: Calendar?
-    private var cachedNow: Date?
+    private var cached: (input: StudyStatisticsInput, calendar: Calendar, now: Date)?
 
     init(
         service: StudyStatisticsService? = nil,
@@ -34,33 +32,15 @@ final class StatisticsViewModel: ObservableObject {
         isLoading = true
         errorMessage = nil
 
-        let service = service
-        let calculator = calculator
+        cached = nil
         let container = context.container
-        let selectedRange = selectedRange
-
-        loadTask = Task { [weak self, service, calculator, container, calendar, now, selectedRange] in
+        loadTask = Task { [weak self, service] in
             do {
-                // Cumulative counts and streaks must always use the complete history.
-                let snapshot = try await service.makeSnapshot(in: container)
-                guard !Task.isCancelled else { return }
-                let activeRange = self?.selectedRange ?? selectedRange
-
-                let statistics = await Task.detached(priority: .userInitiated) {
-                    calculator.calculate(
-                        input: snapshot.input,
-                        calendar: calendar,
-                        now: now,
-                        range: activeRange
-                    )
-                }.value
-                guard !Task.isCancelled else { return }
-
-                self?.cachedInput = snapshot.input
-                self?.cachedCalendar = calendar
-                self?.cachedNow = now
-                self?.statistics = statistics
-                self?.isLoading = false
+                let input = try await service.makeInput(in: container)
+                guard !Task.isCancelled, let self else { return }
+                self.loadTask = nil
+                self.cached = (input, calendar, now)
+                self.calculateSelectedRange()
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.statistics = nil
@@ -73,13 +53,27 @@ final class StatisticsViewModel: ObservableObject {
     func selectRange(_ range: StatisticsTimeRange) {
         guard selectedRange != range else { return }
         selectedRange = range
-        guard let cachedInput, let cachedCalendar, let cachedNow else { return }
+        calculateSelectedRange()
+    }
 
-        statistics = calculator.calculate(
-            input: cachedInput,
-            calendar: cachedCalendar,
-            now: cachedNow,
-            range: range
-        )
+    private func calculateSelectedRange() {
+        // While loading, the pending fetch will use the most recently selected range.
+        guard let cached else { return }
+        loadTask?.cancel()
+        isLoading = true
+        loadTask = Task { [weak self, calculator, selectedRange] in
+            guard !Task.isCancelled else { return }
+            let result = await Task.detached(priority: .userInitiated) {
+                calculator.calculate(
+                    input: cached.input,
+                    calendar: cached.calendar,
+                    now: cached.now,
+                    range: selectedRange
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.statistics = result
+            self?.isLoading = false
+        }
     }
 }

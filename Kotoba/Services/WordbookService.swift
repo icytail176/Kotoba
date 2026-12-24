@@ -54,15 +54,18 @@ struct WordBookSummaryCounts: Equatable, Sendable {
         self.masteredWordCount = masteredWordCount
     }
 
-    nonisolated mutating func include(_ word: VocabularyWord, now: Date) {
-        totalWordCount += 1
-
+    nonisolated mutating func include(_ word: VocabularyWord, duePolicy: StudyDuePolicy) {
         guard let progress = word.progress else {
+            totalWordCount += 1
             newWordCount += 1
             return
         }
+        include(state: progress.state, dueAt: progress.dueAt, duePolicy: duePolicy)
+    }
 
-        switch progress.state {
+    nonisolated mutating func include(state: LearningState, dueAt: Date, duePolicy: StudyDuePolicy) {
+        totalWordCount += 1
+        switch state {
         case .new:
             newWordCount += 1
         case .learning, .relearning:
@@ -73,7 +76,7 @@ struct WordBookSummaryCounts: Equatable, Sendable {
             masteredWordCount += 1
         }
 
-        if StudyDuePolicy.isDue(state: progress.state, dueAt: progress.dueAt, now: now) {
+        if duePolicy.isDue(state: state, dueAt: dueAt) {
             dueReviewCount += 1
         }
     }
@@ -700,34 +703,13 @@ struct WordbookService {
             }
         }
 
-        if !searchText.isEmpty {
-            if !matchesSearch(word, normalizedQuery: searchText) {
-                return false
-            }
-        }
-
         if filters.jlptLevel != WordbookFilterValue.all.rawValue, word.jlptLevel != filters.jlptLevel {
             return false
         }
-
-        if filters.partOfSpeech != WordbookFilterValue.all.rawValue,
-           !partOfSpeechTokenizer.containsToken(filters.partOfSpeech, in: word.partOfSpeech) {
-            return false
-        }
-
-        if filters.tag != WordbookFilterValue.all.rawValue, !word.tags.contains(filters.tag) {
-            return false
-        }
-
         if filters.favoritesOnly, !word.isFavorite {
             return false
         }
-
-        if !matchesStatus(word, status: filters.status) {
-            return false
-        }
-
-        return true
+        return matchesPostFetchFilters(word, using: filters, searchText: searchText)
     }
 
     private func fetchPostFilteredWordPage(
@@ -740,29 +722,40 @@ struct WordbookService {
         // Search and derived states cannot all be expressed safely as SwiftData
         // predicates. Fetch the scoped candidate set once, then filter it in
         // memory so a 4,000-word book never performs a fetch per row.
-        let descriptor = makeWordPageDescriptor(
-            scopedWordBookID: scopedWordBookID,
-            filters: filters
-        )
+        var descriptor = makeWordPageDescriptor(scopedWordBookID: scopedWordBookID, filters: filters)
+        if filters.sort != .defaultOrder {
+            // Derived sort keys require all matches, but only one sort is necessary.
+            descriptor.sortBy = []
+        }
+        if filters.sort != .defaultOrder || ![.all, .favorite].contains(filters.status) {
+            descriptor.relationshipKeyPathsForPrefetching = [\.progress]
+        }
         let candidates = try context.fetch(descriptor)
         PerformanceTrace.fetch("Wordbook post-filter candidate fetch", count: candidates.count)
 
+        let searchText = normalizedSearchText(filters.searchText)
         let filterStart = ContinuousClock.now
-        let matches = sorted(
-            candidates.filter { matchesPostFetchFilters($0, using: filters) },
-            by: filters.sort
-        )
+        var matchingCount = 0
+        var matches: [VocabularyWord] = []
+        for word in candidates where matchesPostFetchFilters(word, using: filters, searchText: searchText) {
+            // In database order we can count all matches while retaining just this page.
+            if filters.sort != .defaultOrder || (matchingCount >= offset && matches.count < limit) {
+                matches.append(word)
+            }
+            matchingCount += 1
+        }
+        if filters.sort != .defaultOrder {
+            matches = Array(sorted(matches, by: filters.sort).dropFirst(offset).prefix(limit))
+        }
         PerformanceTrace.record(
             "Wordbook post-fetch filter",
             elapsed: filterStart.duration(to: .now)
         )
-        let pageWords = matches.dropFirst(offset).prefix(limit)
-
         return WordbookPage(
-            rows: pageWords.map(WordbookRowViewData.init),
-            matchingCount: matches.count,
+            rows: matches.map(WordbookRowViewData.init),
+            matchingCount: matchingCount,
             isMatchingCountExact: true,
-            hasNextPage: offset + pageWords.count < matches.count
+            hasNextPage: offset < matchingCount - matches.count
         )
     }
 
@@ -863,14 +856,11 @@ struct WordbookService {
             || filters.sort != .defaultOrder
     }
 
-    private func matchesPostFetchFilters(_ word: VocabularyWord, using filters: WordbookFilters) -> Bool {
-        let searchText = normalizedSearchText(filters.searchText)
-        if !searchText.isEmpty {
-            if !matchesSearch(word, normalizedQuery: searchText) {
-                return false
-            }
-        }
-
+    private func matchesPostFetchFilters(
+        _ word: VocabularyWord,
+        using filters: WordbookFilters,
+        searchText: String
+    ) -> Bool {
         if filters.partOfSpeech != WordbookFilterValue.all.rawValue,
            !partOfSpeechTokenizer.containsToken(filters.partOfSpeech, in: word.partOfSpeech) {
             return false
@@ -881,11 +871,8 @@ struct WordbookService {
             return false
         }
 
-        if !matchesStatus(word, status: filters.status) {
-            return false
-        }
-
-        return true
+        return matchesStatus(word, status: filters.status)
+            && (searchText.isEmpty || matchesSearch(word, normalizedQuery: searchText))
     }
 
     private func normalizedSearchText(_ value: String) -> String {
@@ -899,16 +886,14 @@ struct WordbookService {
     }
 
     private func matchesSearch(_ word: VocabularyWord, normalizedQuery: String) -> Bool {
-        let candidates = [
-            word.japanese,
-            word.kana,
-            word.chineseMeaning,
-            word.loanwordSourceTerm ?? "",
-            JapaneseRomajiFormatter.string(from: word.kana)
-        ]
-        return candidates.contains { candidate in
-            normalizedSearchText(candidate).contains(normalizedQuery)
+        func matches(_ text: String) -> Bool {
+            normalizedSearchText(text).contains(normalizedQuery)
         }
+        return matches(word.japanese)
+            || matches(word.kana)
+            || matches(word.chineseMeaning)
+            || word.loanwordSourceTerm.map(matches) == true
+            || matches(JapaneseRomajiFormatter.string(from: word.kana))
     }
 
     private func matchesStatus(_ word: VocabularyWord, status: WordbookStatusFilter) -> Bool {
@@ -1011,6 +996,7 @@ struct WordbookService {
 
 enum WordBookValidationError: LocalizedError, Equatable {
     case missingName
+    case notFound
     case builtInWordBookCannotBeModified
     case builtInWordBookCannotBeDeleted
 
@@ -1018,6 +1004,8 @@ enum WordBookValidationError: LocalizedError, Equatable {
         switch self {
         case .missingName:
             return "词书名称必填。"
+        case .notFound:
+            return "所选词书已不存在，请重新选择词书。"
         case .builtInWordBookCannotBeModified:
             return "内置词书不能重命名。"
         case .builtInWordBookCannotBeDeleted:
@@ -1038,8 +1026,9 @@ struct WordBookService {
     ]
 
     func migrateLegacyWordsIfNeeded(in context: ModelContext, now: Date = Date()) throws {
-        let words = try context.fetch(FetchDescriptor<VocabularyWord>())
-        let legacyWords = words.filter { $0.wordBook == nil }
+        let legacyWords = try context.fetch(FetchDescriptor<VocabularyWord>(
+            predicate: #Predicate { $0.wordBook == nil }
+        ))
 
         guard !legacyWords.isEmpty else {
             return
@@ -1047,15 +1036,18 @@ struct WordBookService {
 
         let wordBook = try migratedDefaultBook(in: context, now: now)
         for word in legacyWords {
+            // SwiftData maintains the inverse WordBook.words relationship.
             word.wordBook = wordBook
-
-            if !wordBook.words.contains(where: { $0.id == word.id }) {
-                wordBook.words.append(word)
-            }
         }
 
         wordBook.updatedAt = now
         try context.save()
+    }
+
+    func fetchWordBook(id: UUID, in context: ModelContext) throws -> WordBook? {
+        var descriptor = FetchDescriptor<WordBook>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
     }
 
     func fetchWordBooks(in context: ModelContext) throws -> [WordBook] {
@@ -1133,11 +1125,10 @@ struct WordBookService {
         now: Date = Date()
     ) throws -> [WordBookSummary] {
         let selectedID = selectedIDString.flatMap(UUID.init(uuidString:))
-        let words = try context.fetch(FetchDescriptor<VocabularyWord>(
-            predicate: #Predicate { word in
-                !word.isArchived
-            }
-        ))
+        var descriptor = FetchDescriptor<VocabularyWord>(predicate: #Predicate { !$0.isArchived })
+        descriptor.relationshipKeyPathsForPrefetching = [\.wordBook, \.progress]
+        let words = try context.fetch(descriptor)
+        let duePolicy = StudyDuePolicy(now: now)
         PerformanceTrace.fetch("WordBookService global summary word fetch", count: words.count)
         var countsByWordBookID: [UUID: WordBookSummaryCounts] = [:]
 
@@ -1147,24 +1138,11 @@ struct WordBookService {
             }
 
             countsByWordBookID[wordBookID, default: WordBookSummaryCounts()]
-                .include(word, now: now)
+                .include(word, duePolicy: duePolicy)
         }
 
         return books.map { book in
-            let counts = countsByWordBookID[book.id] ?? WordBookSummaryCounts()
-            return WordBookSummary(
-                id: book.id,
-                name: book.name,
-                bookDescription: book.bookDescription,
-                totalWordCount: counts.totalWordCount,
-                newWordCount: counts.newWordCount,
-                learningWordCount: counts.learningWordCount,
-                reviewWordCount: counts.reviewWordCount,
-                dueReviewCount: counts.dueReviewCount,
-                masteredWordCount: counts.masteredWordCount,
-                createdAt: book.createdAt,
-                isSelected: selectedID == book.id
-            )
+            summary(for: book, selectedID: selectedID, counts: countsByWordBookID[book.id] ?? WordBookSummaryCounts())
         }
     }
 
@@ -1202,38 +1180,12 @@ struct WordBookService {
         selectedID: UUID?,
         now: Date = Date()
     ) -> WordBookSummary {
-        let activeWords = book.words.filter { !$0.isArchived }
-        let newWordCount = activeWords.filter { $0.progress == nil || $0.progress?.state == .new }.count
-        let learningWordCount = activeWords.filter { word in
-            guard let state = word.progress?.state else {
-                return false
-            }
-
-            return state == .learning || state == .relearning
-        }.count
-        let reviewWordCount = activeWords.filter { $0.progress?.state == .review }.count
-        let masteredWordCount = activeWords.filter { $0.progress?.state == .suspended }.count
-        let dueReviewCount = activeWords.filter { word in
-            guard let progress = word.progress else {
-                return false
-            }
-
-            return StudyDuePolicy.isDue(progress: progress, now: now)
-        }.count
-
-        return WordBookSummary(
-            id: book.id,
-            name: book.name,
-            bookDescription: book.bookDescription,
-            totalWordCount: activeWords.count,
-            newWordCount: newWordCount,
-            learningWordCount: learningWordCount,
-            reviewWordCount: reviewWordCount,
-            dueReviewCount: dueReviewCount,
-            masteredWordCount: masteredWordCount,
-            createdAt: book.createdAt,
-            isSelected: selectedID == book.id
-        )
+        let duePolicy = StudyDuePolicy(now: now)
+        var counts = WordBookSummaryCounts()
+        for word in book.words where !word.isArchived {
+            counts.include(word, duePolicy: duePolicy)
+        }
+        return summary(for: book, selectedID: selectedID, counts: counts)
     }
 
     @discardableResult
@@ -1286,21 +1238,8 @@ struct WordBookService {
             guard !wordBook.isBuiltIn else {
                 throw WordBookValidationError.builtInWordBookCannotBeDeleted
             }
+            // Cascade only through this book's words. Unlinked records may belong to other imports.
             context.delete(wordBook)
-
-            let orphanProgress = try context.fetch(FetchDescriptor<LearningProgress>())
-                .filter { $0.word == nil }
-            let orphanLogs = try context.fetch(FetchDescriptor<ReviewLog>())
-                .filter { $0.word == nil }
-
-            for progress in orphanProgress {
-                context.delete(progress)
-            }
-
-            for log in orphanLogs {
-                context.delete(log)
-            }
-
             try context.save()
         } catch {
             context.rollback()
@@ -1309,25 +1248,12 @@ struct WordBookService {
     }
 
     func relearnSummary(for wordBook: WordBook, now: Date = Date()) -> WordBookRelearnSummary {
-        let activeWords = wordBook.words.filter { !$0.isArchived }
-        let learnedWordCount = activeWords.filter { word in
-            guard let progress = word.progress else {
-                return false
-            }
-            return progress.state != .new
-        }.count
-        let dueReviewCount = activeWords.filter { word in
-            guard let progress = word.progress else {
-                return false
-            }
-            return StudyDuePolicy.isDue(progress: progress, now: now)
-        }.count
-
+        let counts = summary(for: wordBook, selectedID: nil, now: now)
         return WordBookRelearnSummary(
             name: wordBook.name,
-            totalWordCount: activeWords.count,
-            learnedWordCount: learnedWordCount,
-            dueReviewCount: dueReviewCount
+            totalWordCount: counts.totalWordCount,
+            learnedWordCount: counts.totalWordCount - counts.newWordCount,
+            dueReviewCount: counts.dueReviewCount
         )
     }
 
@@ -1421,7 +1347,7 @@ struct WordBookService {
 @ModelActor
 actor WordBookSummarySnapshotStore {
     func summaryCounts(wordBookID: UUID?, now: Date) throws -> WordBookSummaryCounts {
-        let descriptor: FetchDescriptor<VocabularyWord>
+        var descriptor: FetchDescriptor<VocabularyWord>
         if let wordBookID {
             descriptor = FetchDescriptor<VocabularyWord>(
                 predicate: #Predicate { word in
@@ -1435,13 +1361,15 @@ actor WordBookSummarySnapshotStore {
                 }
             )
         }
+        descriptor.relationshipKeyPathsForPrefetching = [\.progress]
         let words = try modelContext.fetch(descriptor)
+        let duePolicy = StudyDuePolicy(now: now)
         PerformanceTrace.fetch("WordBookService async summary VocabularyWord fetch", count: words.count)
 
         let start = ContinuousClock.now
         var counts = WordBookSummaryCounts()
         for word in words {
-            counts.include(word, now: now)
+            counts.include(word, duePolicy: duePolicy)
         }
         PerformanceTrace.record(
             "WordBookService async summary group",

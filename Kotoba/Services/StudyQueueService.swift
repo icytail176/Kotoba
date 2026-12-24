@@ -32,37 +32,46 @@ struct StudyQueueService {
         try PerformanceTrace.measure("Study queue build") {
             let clampedStudyGroupNewWordCount = AppSettings.clampedStudyGroupNewWordCount(studyGroupNewWordCount)
             let clampedReviewGroupWordCount = AppSettings.clampedReviewGroupWordCount(reviewGroupWordCount)
-            let words: [VocabularyWord]
-            if let wordBook {
-                words = wordBook.words
+            var descriptor: FetchDescriptor<VocabularyWord>
+            if let bookID = wordBook?.id {
+                descriptor = FetchDescriptor(predicate: #Predicate { word in
+                    !word.isArchived && word.wordBook?.id == bookID
+                })
             } else {
-                words = try context.fetch(FetchDescriptor<VocabularyWord>())
+                descriptor = FetchDescriptor(predicate: #Predicate { !$0.isArchived })
             }
-            let activeWords = scopedActiveWords(words, wordBook: wordBook)
-            let dueCandidates = mode == .newWordsOnly
-                ? []
-                : dueReviewItems(from: activeWords, now: now)
-            let newCandidates: [StudySession.Item]
+            descriptor.relationshipKeyPathsForPrefetching = [\.progress]
+            let words = try context.fetch(descriptor)
+            let duePolicy = StudyDuePolicy(now: now, calendar: calendar)
+            var dueCandidates: [StudySession.Item] = []
+            var newCandidates: [StudySession.Item] = []
 
-            switch mode {
-            case .mixed, .newWordsOnly:
-                newCandidates = newWordItems(
-                    from: activeWords,
-                    excluding: Set(dueCandidates.map(\.id)),
-                    now: now
-                )
-            case .dueReviewsOnly:
-                newCandidates = []
+            for word in words {
+                guard let progress = word.progress else { continue }
+                let state = progress.state
+                if state == .new {
+                    guard mode != .dueReviewsOnly else { continue }
+                    newCandidates.append(.init(id: word.id, word: word, kind: .newWord, dueAt: progress.dueAt))
+                } else if mode != .newWordsOnly {
+                    let dueAt = progress.dueAt
+                    guard duePolicy.isDue(state: state, dueAt: dueAt) else { continue }
+                    dueCandidates.append(.init(id: word.id, word: word, kind: .dueReview, dueAt: dueAt))
+                }
             }
 
             let items: [StudySession.Item]
             if randomizesQueue {
                 items = selectRandomizedGroup(
                     from: shuffle(dueCandidates + newCandidates),
-                    newWordGroupLimit: clampedStudyGroupNewWordCount,
-                    reviewLimit: clampedReviewGroupWordCount
+                    newWordGroupLimit: min(newCandidates.count, clampedStudyGroupNewWordCount),
+                    reviewLimit: min(dueCandidates.count, clampedReviewGroupWordCount)
                 )
             } else {
+                dueCandidates.sort {
+                    if $0.dueAt != $1.dueAt { return $0.dueAt < $1.dueAt }
+                    return creationOrder($0, $1)
+                }
+                newCandidates.sort(by: creationOrder)
                 items = Array(dueCandidates.prefix(clampedReviewGroupWordCount))
                     + Array(newCandidates.prefix(clampedStudyGroupNewWordCount))
             }
@@ -74,83 +83,11 @@ struct StudyQueueService {
         }
     }
 
-    private func scopedActiveWords(_ words: [VocabularyWord], wordBook: WordBook?) -> [VocabularyWord] {
-        words.filter { word in
-            guard !word.isArchived else {
-                return false
-            }
-
-            guard let wordBook else {
-                return true
-            }
-
-            return word.wordBook?.id == wordBook.id
+    private func creationOrder(_ lhs: StudySession.Item, _ rhs: StudySession.Item) -> Bool {
+        if lhs.word.createdAt == rhs.word.createdAt {
+            return lhs.word.japanese < rhs.word.japanese
         }
-    }
-
-    private func dueReviewItems(from words: [VocabularyWord], now: Date) -> [StudySession.Item] {
-        return words.compactMap { word -> StudySession.Item? in
-            guard let progress = word.progress,
-                  isReviewQueueState(progress.state),
-                  StudyDuePolicy.isDue(progress: progress, now: now, calendar: calendar) else {
-                return nil
-            }
-
-            return StudySession.Item(
-                id: word.id,
-                word: word,
-                kind: .dueReview,
-                dueAt: progress.dueAt
-            )
-        }
-        .sorted {
-            let lhsDueDate = calendar.startOfDay(for: $0.dueAt)
-            let rhsDueDate = calendar.startOfDay(for: $1.dueAt)
-            if lhsDueDate != rhsDueDate {
-                return lhsDueDate < rhsDueDate
-            }
-
-            if $0.dueAt != $1.dueAt {
-                return $0.dueAt < $1.dueAt
-            }
-
-            if $0.word.createdAt == $1.word.createdAt {
-                return $0.word.japanese < $1.word.japanese
-            }
-
-            return $0.word.createdAt < $1.word.createdAt
-        }
-    }
-
-    private func newWordItems(
-        from words: [VocabularyWord],
-        excluding excludedIDs: Set<UUID>,
-        now: Date
-    ) -> [StudySession.Item] {
-        return words
-            .filter { word in
-                guard !excludedIDs.contains(word.id),
-                      let progress = word.progress else {
-                    return false
-                }
-
-                return progress.state == .new
-            }
-            .sorted {
-                if $0.createdAt == $1.createdAt {
-                    return $0.japanese < $1.japanese
-                }
-
-                return $0.createdAt < $1.createdAt
-            }
-            .map { word in
-                StudySession.Item(
-                    id: word.id,
-                    word: word,
-                    kind: .newWord,
-                    dueAt: word.progress?.dueAt ?? now
-                )
-            }
+        return lhs.word.createdAt < rhs.word.createdAt
     }
 
     private func selectRandomizedGroup(
@@ -161,39 +98,26 @@ struct StudyQueueService {
         var selected: [StudySession.Item] = []
         var selectedNewWordCount = 0
         var selectedReviewCount = 0
-        let availableNewWordCount = candidates.lazy.filter { $0.kind == .newWord }.count
-        let availableReviewCount = candidates.count - availableNewWordCount
-        let targetNewWordCount = min(newWordGroupLimit, availableNewWordCount)
-        let targetReviewCount = min(reviewLimit, availableReviewCount)
+        selected.reserveCapacity(newWordGroupLimit + reviewLimit)
 
         for item in candidates {
             switch item.kind {
-            case .newWord where selectedNewWordCount < targetNewWordCount:
+            case .newWord where selectedNewWordCount < newWordGroupLimit:
                 selected.append(item)
                 selectedNewWordCount += 1
-            case .dueReview where selectedReviewCount < targetReviewCount:
+            case .dueReview where selectedReviewCount < reviewLimit:
                 selected.append(item)
                 selectedReviewCount += 1
             default:
                 continue
             }
 
-            if selectedNewWordCount == targetNewWordCount,
-               selectedReviewCount == targetReviewCount {
+            if selectedNewWordCount == newWordGroupLimit,
+               selectedReviewCount == reviewLimit {
                 break
             }
         }
 
         return selected
     }
-
-    private func isReviewQueueState(_ state: LearningState) -> Bool {
-        switch state {
-        case .learning, .review, .relearning:
-            true
-        case .new, .suspended:
-            false
-        }
-    }
-
 }

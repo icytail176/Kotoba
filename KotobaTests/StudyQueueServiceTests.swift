@@ -144,6 +144,20 @@ final class StudyQueueServiceTests: XCTestCase {
         XCTAssertEqual(session.items.map { $0.word.japanese }, ["今日复习"])
     }
 
+    func testDueWindowEndsAtLocalMidnightOnShortAndLongDays() throws {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        for (month, day) in [(3, 8), (11, 1)] {
+            let now = try XCTUnwrap(local.date(from: DateComponents(year: 2026, month: month, day: day, hour: 12)))
+            let midnight = try XCTUnwrap(local.date(from: DateComponents(year: 2026, month: month, day: day + 1)))
+            let policy = StudyDuePolicy(now: now, calendar: local)
+            XCTAssertTrue(policy.isDue(state: .review, dueAt: midnight.addingTimeInterval(-1)))
+            XCTAssertFalse(policy.isDue(state: .review, dueAt: midnight))
+            XCTAssertTrue(policy.isDue(state: .relearning, dueAt: now))
+            XCTAssertFalse(policy.isDue(state: .learning, dueAt: now.addingTimeInterval(1)))
+        }
+    }
+
     func testPreviouslyIntroducedWordsDoNotReduceNextGroupCapacity() throws {
         let container = try makeInMemoryTestContainer()
         let context = container.mainContext

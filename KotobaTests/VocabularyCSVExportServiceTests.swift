@@ -9,6 +9,27 @@ import XCTest
 @testable import Kotoba
 
 final class VocabularyCSVExportServiceTests: XCTestCase {
+    func testRoundTripKeepsCRLFAndCombiningMarksInTheCorrectFields() throws {
+        let row = VocabularyExportRow(
+            expression: "今日", reading: "きょう", meaningChinese: "今,\u{0301}天", partOfSpeech: "名词",
+            exampleJapanese: "一行目\r\n二行目", exampleChinese: "答\"\u{0301}案", jlptLevel: "N5", tags: []
+        )
+        let csv = VocabularyCSVExportService().makeCSV(from: [row, row])
+        let table = try CSVParser().parse(csv)
+        XCTAssertEqual(table.rows.map(\.lineNumber), [2, 4])
+        XCTAssertEqual(table.rows.first?.fields, ["今日", "きょう", "今,\u{0301}天", "名词", "一行目\n二行目", "答\"\u{0301}案", "N5", ""])
+    }
+
+    func testQualityReportEscapesEmbeddedCRLF() throws {
+        let report = VocabularyImportQualityReport(
+            totalRows: 1,
+            issues: [.init(severity: .warning, lineNumber: 3, expression: "今日", reason: "第一行\r\n第二行")],
+            conjugatableMissingValidDataCount: 0
+        )
+        let table = try CSVParser().parse(report.makeCSVReport())
+        XCTAssertEqual(table.rows.map(\.fields), [["警告", "3", "今日", "第一行\n第二行"]])
+    }
+
     func testExportEscapesCommasQuotesAndNewlines() {
         let service = VocabularyCSVExportService()
         let csv = service.makeCSV(from: [

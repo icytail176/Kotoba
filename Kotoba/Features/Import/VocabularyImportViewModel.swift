@@ -212,8 +212,7 @@ final class VocabularyImportViewModel: ObservableObject {
         case .newWordBook:
             return nil
         case .existingWordBook(let id):
-            let books = try wordBookService.fetchWordBooks(in: context)
-            return books.first { $0.id == id }
+            return try service.existingWordBook(id: id, in: context)
         }
     }
 

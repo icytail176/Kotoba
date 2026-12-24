@@ -33,86 +33,80 @@ enum CSVParserError: LocalizedError, Equatable {
 
 struct CSVParser {
     func parse(_ text: String) throws -> CSVTable {
-        let records = try parseRecords(text)
+        var input = text
+        let records = try input.withUTF8 { try parseRecords($0) }
         guard let headerRecord = records.first else {
             throw CSVParserError.emptyFile
         }
 
-        var headers = headerRecord.fields
-        if let firstHeader = headers.first {
-            headers[0] = firstHeader.removingUTF8BOM
-        }
-
-        return CSVTable(headers: headers, rows: Array(records.dropFirst()))
+        return CSVTable(headers: headerRecord.fields, rows: Array(records.dropFirst()))
     }
 
-    private func parseRecords(_ text: String) throws -> [CSVRecord] {
+    private func parseRecords(_ bytes: UnsafeBufferPointer<UInt8>) throws -> [CSVRecord] {
         var records: [CSVRecord] = []
         var fields: [String] = []
-        var field = ""
+        // CSV delimiters are ASCII. They cannot occur inside a multibyte UTF-8 character.
+        let quote = UInt8(ascii: "\"")
+        let comma = UInt8(ascii: ",")
+        let cr = UInt8(ascii: "\r")
+        let lf = UInt8(ascii: "\n")
+        var field: [UInt8] = []
         var isInsideQuotes = false
         var lineNumber = 1
         var recordStartLine = 1
-        var index = text.startIndex
-        var hasRecordContent = false
+        var index = bytes.startIndex
+        if bytes.starts(with: [0xEF, 0xBB, 0xBF]) {
+            index = 3
+        }
 
-        while index < text.endIndex {
-            let character = text[index]
+        func finishField() {
+            fields.append(String(decoding: field, as: UTF8.self))
+            field.removeAll(keepingCapacity: true)
+        }
 
-            if isInsideQuotes {
-                if character == "\"" {
-                    let nextIndex = text.index(after: index)
-                    if nextIndex < text.endIndex, text[nextIndex] == "\"" {
-                        field.append("\"")
-                        index = text.index(after: nextIndex)
-                    } else {
-                        isInsideQuotes = false
-                        index = nextIndex
-                    }
-                } else if character.isCSVNewline {
-                    appendNewline(character, from: text, index: &index, lineNumber: &lineNumber, to: &field)
-                } else {
-                    field.append(character)
-                    index = text.index(after: index)
+        while index < bytes.endIndex {
+            let byte = bytes[index]
+            index += 1
+
+            // All four delimiters are at or below the comma in ASCII.
+            if byte > comma {
+                field.append(byte)
+            } else if byte == cr || byte == lf {
+                if byte == cr, index < bytes.endIndex, bytes[index] == lf {
+                    index += 1
                 }
-
-                hasRecordContent = true
-                continue
-            }
-
-            if character == "\"" && field.isEmpty {
+                lineNumber += 1
+                if isInsideQuotes {
+                    field.append(lf)
+                } else {
+                    finishField()
+                    appendRecordIfNeeded(fields: fields, lineNumber: recordStartLine, to: &records)
+                    fields = []
+                    recordStartLine = lineNumber
+                }
+            } else if byte == quote, isInsideQuotes {
+                if index < bytes.endIndex, bytes[index] == quote {
+                    field.append(quote)
+                    index += 1
+                } else {
+                    isInsideQuotes = false
+                }
+            } else if byte == quote, field.isEmpty {
                 isInsideQuotes = true
-                hasRecordContent = true
-                index = text.index(after: index)
-            } else if character == "," {
-                fields.append(field)
-                field = ""
-                hasRecordContent = true
-                index = text.index(after: index)
-            } else if character.isCSVNewline {
-                fields.append(field)
-                appendRecordIfNeeded(fields: fields, lineNumber: recordStartLine, to: &records)
-                fields = []
-                field = ""
-                hasRecordContent = false
-                advancePastRecordNewline(character, from: text, index: &index, lineNumber: &lineNumber)
-                recordStartLine = lineNumber
+            } else if byte == comma, !isInsideQuotes {
+                finishField()
             } else {
-                field.append(character)
-                hasRecordContent = true
-                index = text.index(after: index)
+                field.append(byte)
             }
         }
 
         if isInsideQuotes {
             throw CSVParserError.unterminatedQuotedField(line: recordStartLine)
         }
-
-        if hasRecordContent || !fields.isEmpty || !field.isEmpty {
-            fields.append(field)
+        if !fields.isEmpty || !field.isEmpty {
+            finishField()
             appendRecordIfNeeded(fields: fields, lineNumber: recordStartLine, to: &records)
         }
-
         return records
     }
 
@@ -122,65 +116,5 @@ struct CSVParser {
         }
 
         records.append(CSVRecord(lineNumber: lineNumber, fields: fields))
-    }
-
-    private func appendNewline(
-        _ character: Character,
-        from text: String,
-        index: inout String.Index,
-        lineNumber: inout Int,
-        to field: inout String
-    ) {
-        if character == "\r" {
-            let nextIndex = text.index(after: index)
-            if nextIndex < text.endIndex, text[nextIndex] == "\n" {
-                field.append("\n")
-                index = text.index(after: nextIndex)
-            } else {
-                field.append("\n")
-                index = nextIndex
-            }
-        } else {
-            field.append(character)
-            index = text.index(after: index)
-        }
-
-        lineNumber += 1
-    }
-
-    private func advancePastRecordNewline(
-        _ character: Character,
-        from text: String,
-        index: inout String.Index,
-        lineNumber: inout Int
-    ) {
-        if character == "\r" {
-            let nextIndex = text.index(after: index)
-            if nextIndex < text.endIndex, text[nextIndex] == "\n" {
-                index = text.index(after: nextIndex)
-            } else {
-                index = nextIndex
-            }
-        } else {
-            index = text.index(after: index)
-        }
-
-        lineNumber += 1
-    }
-}
-
-private extension Character {
-    var isCSVNewline: Bool {
-        self == "\n" || self == "\r"
-    }
-}
-
-private extension String {
-    var removingUTF8BOM: String {
-        if hasPrefix("\u{FEFF}") {
-            return String(dropFirst())
-        }
-
-        return self
     }
 }

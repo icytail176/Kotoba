@@ -23,6 +23,17 @@ final class VocabularyCSVImportServiceTests: XCTestCase {
         super.tearDown()
     }
 
+    func testWindowsCSVPreviewKeepsValidRowsAroundAnInvalidRow() throws {
+        let container = try makeInMemoryTestContainer()
+        let csv = "expression,reading,meaningChinese\r\n水,みず,水\r\n火,,火\r\n山,やま,山\r\n"
+        let preview = try service.makePreview(
+            from: Data(csv.utf8), fileName: "windows.csv", context: container.mainContext
+        )
+        XCTAssertEqual(preview.rows.map(\.lineNumber), [2, 4])
+        XCTAssertEqual(preview.errors.map(\.lineNumber), [3])
+        XCTAssertEqual(try fetchWords(in: container.mainContext).count, 0)
+    }
+
     func testPreviewDoesNotModifyDatabase() throws {
         let container = try makeInMemoryTestContainer()
         let context = container.mainContext
@@ -362,6 +373,28 @@ final class VocabularyCSVImportServiceTests: XCTestCase {
         XCTAssertEqual(words.first?.exampleChinese, "老师说：“有影响。”")
     }
 
+    func testMissingTargetAtConfirmationDoesNotInsertUnassignedWords() throws {
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        let book = WordBook(name: "临时词书")
+        let target = VocabularyImportTarget.existingWordBook(book.id)
+        context.insert(book)
+        try context.save()
+        let preview = try service.makePreview(
+            from: csvData("expression,reading,meaningChinese\n水,みず,水"),
+            fileName: "water.csv", context: context, targetWordBook: book
+        )
+        context.delete(book)
+        try context.save()
+        XCTAssertThrowsError(try service.importRows(
+            from: preview, duplicateHandling: .update, context: context, target: target
+        )) { error in
+            XCTAssertEqual(error as? VocabularyCSVImportError, .targetWordBookMissing)
+        }
+        XCTAssertFalse(context.hasChanges)
+        XCTAssertTrue(try fetchWords(in: context).isEmpty)
+    }
+
     func testDuplicateDetectionIsScopedToTargetWordBook() throws {
         let container = try makeInMemoryTestContainer()
         let context = container.mainContext
@@ -435,6 +468,32 @@ final class VocabularyCSVImportServiceTests: XCTestCase {
         XCTAssertEqual(existingB.chineseMeaning, "新释义B")
         XCTAssertEqual(existingB.progress?.state, .review)
         XCTAssertEqual(existingB.progress?.reviewCount, 9)
+    }
+
+    func testBatchInsertIntoExistingBookPreservesSkippedWordAndLinksEachNewWord() throws {
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        let book = WordBook(name: "目标词书")
+        context.insert(book)
+        let old = insertWord(expression: "先生", reading: "せんせい", meaning: "原释义", context: context, wordBook: book)
+        old.progress?.reviewCount = 8
+        try context.save()
+        let csv = "expression,reading,meaningChinese\n先生,せんせい,新释义\n学生,がくせい,学生\n学校,がっこう,学校"
+        let preview = try service.makePreview(
+            from: csvData(csv), fileName: "group.csv", context: context, targetWordBook: book
+        )
+        let result = try service.importRows(
+            from: preview, duplicateHandling: .skip, context: context, target: .existingWordBook(book.id)
+        )
+        XCTAssertEqual(result.insertedCount, 2)
+        XCTAssertEqual(result.skippedDuplicateCount, 1)
+        let fresh = ModelContext(container)
+        let reloaded = try XCTUnwrap(fresh.fetch(FetchDescriptor<WordBook>()).first)
+        XCTAssertEqual(Set(reloaded.words.map(\.japanese)), ["先生", "学生", "学校"])
+        let original = try XCTUnwrap(reloaded.words.first { $0.id == old.id })
+        XCTAssertEqual(original.chineseMeaning, "原释义")
+        XCTAssertEqual(original.progress?.reviewCount, 8)
+        XCTAssertTrue(reloaded.words.allSatisfy { $0.wordBook?.id == book.id && $0.progress?.word?.id == $0.id })
     }
 
     func testBundledSampleVocabularyCSVImportsIntoNewWordBookAndCoversFiltersSearchAndConjugation() throws {

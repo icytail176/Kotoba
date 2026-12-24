@@ -71,12 +71,18 @@ struct VocabularyImportPreview: Identifiable {
         errors.count
     }
 
-    var duplicateCount: Int {
-        rows.filter(\.isDuplicate).count
+    let duplicateCount: Int
+
+    init(fileName: String, totalRows: Int, rows: [VocabularyImportRow], errors: [VocabularyImportRowError]) {
+        self.fileName = fileName
+        self.totalRows = totalRows
+        self.rows = rows
+        self.errors = errors
+        duplicateCount = rows.count(where: \.isDuplicate)
     }
 
     func newCount(for handling: VocabularyDuplicateHandling) -> Int {
-        rows.filter { !$0.isDuplicate }.count
+        validRows - duplicateCount
     }
 
     func updateCount(for handling: VocabularyDuplicateHandling) -> Int {
@@ -133,11 +139,14 @@ struct VocabularyImportResult: Identifiable {
 
 enum VocabularyCSVImportError: LocalizedError, Equatable {
     case invalidUTF8
+    case targetWordBookMissing
     case missingHeaders([String])
     case duplicateHeaders([String])
 
     var errorDescription: String? {
         switch self {
+        case .targetWordBookMissing:
+            return "目标词书已不存在，请重新选择词书。"
         case .invalidUTF8:
             return "文件不是有效的 UTF-8 CSV。"
         case .missingHeaders(let headers):
@@ -177,6 +186,8 @@ struct VocabularyCSVImportService {
         var seenFileKeys: [VocabularyWordImportKey: Int] = [:]
         var rows: [VocabularyImportRow] = []
         var errors: [VocabularyImportRowError] = []
+        rows.reserveCapacity(table.rows.count)
+        seenFileKeys.reserveCapacity(table.rows.count)
 
         for record in table.rows {
             let validation = validate(
@@ -212,8 +223,13 @@ struct VocabularyCSVImportService {
         now: Date = Date()
     ) throws -> VocabularyImportResult {
         let targetWordBook = try resolveImportTarget(target, in: context, now: now)
-        let existingWords = try fetchExistingWordsByKey(in: context, wordBook: targetWordBook, treatsNilAsAllWordBooks: target == nil)
-        var insertedCount = 0
+        let existingWords: [VocabularyWordImportKey: VocabularyWord]
+        if case .newWordBook = target {
+            existingWords = [:]
+        } else {
+            existingWords = try fetchExistingWordsByKey(in: context, wordBook: targetWordBook)
+        }
+        var additions: [VocabularyWord] = []
         var updatedCount = 0
         var skippedDuplicateCount = 0
 
@@ -228,12 +244,14 @@ struct VocabularyCSVImportService {
                         updatedCount += 1
                     }
                 } else {
-                    let word = makeWord(from: row, wordBook: targetWordBook, now: now)
+                    let word = makeWord(from: row, now: now)
                     context.insert(word)
-                    insertedCount += 1
+                    additions.append(word)
                 }
             }
-
+            if !additions.isEmpty {
+                targetWordBook?.words.append(contentsOf: additions)
+            }
             try context.save()
         } catch {
             context.rollback()
@@ -241,7 +259,7 @@ struct VocabularyCSVImportService {
         }
 
         return VocabularyImportResult(
-            insertedCount: insertedCount,
+            insertedCount: additions.count,
             updatedCount: updatedCount,
             skippedDuplicateCount: skippedDuplicateCount,
             ignoredErrorCount: preview.errorRows,
@@ -381,47 +399,37 @@ struct VocabularyCSVImportService {
     }
 
     @MainActor
-    private func fetchExistingKeys(in context: ModelContext, wordBook: WordBook?) throws -> Set<VocabularyWordImportKey> {
-        let words = try context.fetch(FetchDescriptor<VocabularyWord>())
-        return Set(words
-            .filter { word in
-                guard let wordBook else {
-                    return true
-                }
+    private func existingWordDescriptor(in wordBook: WordBook?) -> FetchDescriptor<VocabularyWord> {
+        guard let id = wordBook?.id else { return FetchDescriptor<VocabularyWord>() }
+        return FetchDescriptor(predicate: #Predicate { $0.wordBook?.id == id })
+    }
 
-                return word.wordBook?.id == wordBook.id
-            }
-            .map { VocabularyWordImportKey(expression: $0.japanese, reading: $0.kana) })
+    @MainActor
+    private func fetchExistingKeys(in context: ModelContext, wordBook: WordBook?) throws -> Set<VocabularyWordImportKey> {
+        var descriptor = existingWordDescriptor(in: wordBook)
+        descriptor.propertiesToFetch = [\.japanese, \.kana]
+        return Set(try context.fetch(descriptor).lazy.map {
+            VocabularyWordImportKey(expression: $0.japanese, reading: $0.kana)
+        })
     }
 
     @MainActor
     private func fetchExistingWordsByKey(
         in context: ModelContext,
-        wordBook: WordBook?,
-        treatsNilAsAllWordBooks: Bool
+        wordBook: WordBook?
     ) throws -> [VocabularyWordImportKey: VocabularyWord] {
-        let words = try context.fetch(FetchDescriptor<VocabularyWord>())
+        let words = try context.fetch(existingWordDescriptor(in: wordBook))
         var wordsByKey: [VocabularyWordImportKey: VocabularyWord] = [:]
-
         for word in words {
-            if let wordBook {
-                guard word.wordBook?.id == wordBook.id else {
-                    continue
-                }
-            } else if !treatsNilAsAllWordBooks {
-                continue
-            }
-
             let key = VocabularyWordImportKey(expression: word.japanese, reading: word.kana)
             if wordsByKey[key] == nil {
                 wordsByKey[key] = word
             }
         }
-
         return wordsByKey
     }
 
-    private func makeWord(from row: VocabularyImportRow, wordBook: WordBook?, now: Date) -> VocabularyWord {
+    private func makeWord(from row: VocabularyImportRow, now: Date) -> VocabularyWord {
         let word = VocabularyWord(
             japanese: row.expression,
             kana: row.reading,
@@ -432,8 +440,7 @@ struct VocabularyCSVImportService {
             exampleChinese: row.exampleChinese ?? "",
             tags: row.tags ?? [],
             createdAt: now,
-            updatedAt: now,
-            wordBook: wordBook
+            updatedAt: now
         )
         word.progress = LearningProgress(
             state: .new,
@@ -471,9 +478,16 @@ struct VocabularyCSVImportService {
             context.insert(wordBook)
             return wordBook
         case .existingWordBook(let id):
-            let books = try context.fetch(FetchDescriptor<WordBook>())
-            return books.first { $0.id == id }
+            return try existingWordBook(id: id, in: context)
         }
+    }
+
+    @MainActor
+    func existingWordBook(id: UUID, in context: ModelContext) throws -> WordBook {
+        guard let book = try WordBookService().fetchWordBook(id: id, in: context) else {
+            throw VocabularyCSVImportError.targetWordBookMissing
+        }
+        return book
     }
 
     private func apply(row: VocabularyImportRow, to word: VocabularyWord, now: Date) {

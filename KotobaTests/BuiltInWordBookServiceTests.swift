@@ -492,6 +492,33 @@ final class BuiltInWordBookServiceTests: XCTestCase {
         XCTAssertNil(words.first { $0.kana == "てれびじょん" }?.loanwordSourceTerm)
     }
 
+    func testDuplicateBuiltInBookNamesFailBeforeChangingEitherBook() throws {
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        let defaults = try makeSeedDefaults()
+        let definition = BuiltInWordBookDefinition(
+            level: "N5", displayName: "JLPT N5", fileName: "test.csv", expectedWordCount: 1
+        )
+        for _ in 0..<2 {
+            context.insert(WordBook(name: definition.displayName, isBuiltIn: true))
+        }
+        try context.save()
+        let service = BuiltInWordBookService(
+            definitions: [definition],
+            dataProvider: { _ in
+                XCTFail("Ambiguous books must be detected before loading resources")
+                return Data()
+            },
+            userDefaults: defaults
+        )
+        XCTAssertThrowsError(try service.loadIfNeeded(in: context)) { error in
+            XCTAssertEqual(error as? BuiltInWordBookError, .incompleteSeed)
+        }
+        XCTAssertFalse(context.hasChanges)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<WordBook>()), 2)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<VocabularyWord>()), 0)
+    }
+
     func testArchivedEquivalentDoesNotBlockActiveWordEtymologyEnrichment() throws {
         let definition = BuiltInWordBookDefinition(
             level: "N5",

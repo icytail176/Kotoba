@@ -76,6 +76,19 @@ final class PerformanceBaselineTests: XCTestCase {
                 phases["total"] = profile.totalMilliseconds
                 phases["main_actor_blocked"] = mainActorBlocked
                 runs.append(phases)
+
+                // Check persisted links outside the timed import, using a fresh context.
+                let check = ModelContext(container)
+                let bookID = try XCTUnwrap(backup.wordBooks.first?.id)
+                XCTAssertEqual(try check.fetchCount(FetchDescriptor<VocabularyWord>(
+                    predicate: #Predicate { $0.wordBook?.id == bookID }
+                )), wordCount)
+                XCTAssertEqual(try check.fetchCount(FetchDescriptor<LearningProgress>(
+                    predicate: #Predicate { $0.word != nil }
+                )), wordCount)
+                XCTAssertEqual(try check.fetchCount(FetchDescriptor<ReviewLog>(
+                    predicate: #Predicate { $0.word != nil }
+                )), wordCount)
             }
 
             emitPhaseMedians(prefix: "KOTOBA_BACKUP_IMPORT_\(wordCount)", runs: runs)
@@ -200,6 +213,79 @@ final class PerformanceBaselineTests: XCTestCase {
             }
             emit("word_management_tag_page_\(page)", timing)
         }
+    }
+
+    func testStudyQueueForLargeBookInFreshContext() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let container = try makeInMemoryTestContainer()
+        let book = WordBook(name: "Queue 4000")
+        container.mainContext.insert(book)
+        for index in 0..<4_000 {
+            container.mainContext.insert(makeWord(index: index, book: book, now: now))
+        }
+        try container.mainContext.save()
+        let service = StudyQueueService()
+        let timing = try sample {
+            let context = ModelContext(container)
+            let selected = try XCTUnwrap(context.fetch(FetchDescriptor<WordBook>()).first)
+            let session = try service.buildSession(in: context, wordBook: selected, now: now)
+            XCTAssertEqual(session.items.count { $0.kind == .newWord }, 10)
+            XCTAssertEqual(session.items.count { $0.kind == .dueReview }, 20)
+        }
+        emit("study_queue_fresh_4000", timing)
+    }
+
+    func testCSVInsertIntoNewBook() throws {
+        let service = VocabularyCSVImportService()
+        let previewContainer = try makeInMemoryTestContainer()
+        let preview = try service.makePreview(
+            from: makeCSV(rowCount: 4_000), fileName: "new.csv", context: previewContainer.mainContext,
+            createsNewWordBook: true
+        )
+        let timing = try sample(iterations: 3, warmUp: 0) {
+            let container = try makeInMemoryTestContainer()
+            let result = try service.importRows(
+                from: preview, duplicateHandling: .skip, context: container.mainContext,
+                target: .newWordBook(name: "导入性能", description: "")
+            )
+            XCTAssertEqual(result.insertedCount, 4_000)
+        }
+        emit("csv_insert_4000", timing)
+    }
+
+    func testCSVExportFormattingForLargeBook() {
+        let rows = (0..<10_000).map { index in
+            VocabularyExportRow(
+                expression: "単語\(index)", reading: "たんご", meaningChinese: "词语",
+                partOfSpeech: "名词", exampleJapanese: "単語の例文です。", exampleChinese: "例句。",
+                jlptLevel: "N3", tags: ["练习", "N3"]
+            )
+        }
+        let service = VocabularyCSVExportService()
+        let timing = sample {
+            _ = service.makeCSV(from: rows)
+        }
+        emit("csv_export_format_10000", timing)
+    }
+
+    func testCSVQualityReportWithExistingVocabulary() throws {
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        let book = WordBook(name: "已有词书")
+        context.insert(book)
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        for index in 0..<1_000 {
+            context.insert(makeWord(index: index, book: book, now: now))
+        }
+        try context.save()
+        let preview = try VocabularyCSVImportService().makePreview(
+            from: makeCSV(rowCount: 1_000), fileName: "quality.csv", context: context, createsNewWordBook: true
+        )
+        XCTAssertEqual(preview.validRows, 1_000)
+        let timing = try sample(iterations: 3) {
+            _ = try VocabularyImportQualityService().makeReport(preview: preview, context: context)
+        }
+        emit("csv_quality_1000_existing_1000", timing)
     }
 
     private func benchmarkCSV() throws {

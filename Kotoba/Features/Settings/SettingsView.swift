@@ -104,6 +104,12 @@ struct SettingsView: View {
                 onConfirm: { viewModel.confirmBackupImport(context: modelContext) }
             )
         }
+        .alert("数据未通过恢复检查", isPresented: messageBinding($viewModel.backupExportWarning)) {
+            Button("取消", role: .cancel) { viewModel.cancelRawCopyExport() }
+            Button("另存原始数据") { viewModel.confirmRawCopyExport() }
+        } message: {
+            Text("当前数据无法直接恢复到空词库。你可以另存一份原始数据供修复，请勿覆盖已有备份。\n\n\(viewModel.backupExportWarning ?? "")")
+        }
         .alert("设置操作失败", isPresented: messageBinding($viewModel.errorMessage)) {
             Button("好") { viewModel.errorMessage = nil }
         } message: { Text(viewModel.errorMessage ?? "") }

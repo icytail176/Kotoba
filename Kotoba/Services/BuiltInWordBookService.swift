@@ -244,6 +244,12 @@ struct BuiltInWordBookService {
                 return loadResults(wordCounts: existingCounts, importedCounts: [:])
             }
 
+            let builtInBooks = Dictionary(grouping: existingBooks.filter(\.isBuiltIn), by: \.name)
+            // An ambiguous destination must fail before any book is modified.
+            guard definitions.allSatisfy({ (builtInBooks[$0.displayName]?.count ?? 0) <= 1 }) else {
+                throw BuiltInWordBookError.incompleteSeed
+            }
+
             let existingCounts = try measurePhase("existing word counts") {
                 try builtInWordCounts(in: context, books: existingBooks)
             }
@@ -268,11 +274,13 @@ struct BuiltInWordBookService {
             let etymologies = try etymologyRows()
             var importedCounts: [String: Int] = [:]
 
+            var managedBooks: [String: WordBook] = [:]
             measurePhase("SwiftData insert/update") {
                 for (offset, parsedBook) in parsedBooks.enumerated() {
                     let definition = parsedBook.0
                     let rows = parsedBook.1
-                    if let existingBook = existingBooks.first(where: { $0.isBuiltIn && $0.name == definition.displayName }) {
+                    if let existingBook = builtInBooks[definition.displayName]?.first {
+                        managedBooks[definition.level] = existingBook
                         if appliesConjugationAuditFieldPatch {
                             applyConjugationAuditCorrections(
                                 to: existingBook,
@@ -302,19 +310,20 @@ struct BuiltInWordBookService {
                         isBuiltIn: true
                     )
                     context.insert(wordBook)
+                    managedBooks[definition.level] = wordBook
 
-                    for row in rows {
-                        context.insert(makeWord(from: row, wordBook: wordBook, now: now))
+                    // This book is new. Link its entire word list in one relationship change.
+                    wordBook.words = rows.map { row in
+                        let word = makeWord(from: row, wordBook: nil, now: now)
+                        context.insert(word)
+                        return word
                     }
                     importedCounts[definition.level] = rows.count
                 }
             }
 
-            let refreshedBooks = try measurePhase("post-mutation books fetch") {
-                try context.fetch(FetchDescriptor<WordBook>())
-            }
             measurePhase("sidecar apply") {
-                applyEtymologies(etymologies, to: refreshedBooks, now: now)
+                applyEtymologies(etymologies, to: managedBooks, now: now)
             }
 
             if context.hasChanges {
@@ -562,12 +571,9 @@ struct BuiltInWordBookService {
 
     private func applyEtymologies(
         _ etymologies: [BuiltInLoanwordEtymology],
-        to books: [WordBook],
+        to booksByLevel: [String: WordBook],
         now: Date
     ) {
-        let displayNameByLevel = Dictionary(uniqueKeysWithValues: definitions.map { ($0.level, $0.displayName) })
-        let booksByName = Dictionary(uniqueKeysWithValues: books.filter(\.isBuiltIn).map { ($0.name, $0) })
-
         let expectedByBookAndWord = Dictionary(
             uniqueKeysWithValues: etymologies.map {
                 (
@@ -584,15 +590,18 @@ struct BuiltInWordBookService {
         // The sidecar is the complete expected state for built-in metadata.
         // Clear stale values only inside managed built-in books; user books are
         // never inspected or changed here.
-        for definition in definitions {
-            guard let book = booksByName[definition.displayName] else { continue }
+        var activeMatches: [String: [VocabularyWord]] = [:]
+        for (level, book) in booksByLevel {
             for word in book.words {
                 let key = etymologyIdentityKey(
-                    level: definition.level,
+                    level: level,
                     expression: word.japanese,
                     reading: word.kana
                 )
-                guard expectedByBookAndWord[key] == nil else { continue }
+                if expectedByBookAndWord[key] != nil {
+                    if !word.isArchived { activeMatches[key, default: []].append(word) }
+                    continue
+                }
                 if word.loanwordSourceTerm != nil || word.loanwordSourceLanguageCode != nil
                     || word.loanwordIsWasei || word.loanwordIsPartial {
                     word.loanwordSourceTerm = nil
@@ -604,21 +613,9 @@ struct BuiltInWordBookService {
             }
         }
 
-        for item in etymologies {
-            guard let displayName = displayNameByLevel[item.wordBook], let book = booksByName[displayName] else { continue }
-            let itemKey = etymologyIdentityKey(
-                level: item.wordBook,
-                expression: item.expression,
-                reading: item.reading
-            )
-            let matches = book.words.filter {
-                !$0.isArchived && etymologyIdentityKey(
-                    level: item.wordBook,
-                    expression: $0.japanese,
-                    reading: $0.kana
-                ) == itemKey
-            }
-            guard matches.count == 1, let word = matches.first else { continue }
+        // Only enrich unambiguous active matches, even when several spellings normalize alike.
+        for (key, matches) in activeMatches {
+            guard matches.count == 1, let word = matches.first, let item = expectedByBookAndWord[key] else { continue }
             word.loanwordSourceTerm = item.sourceTerm
             word.loanwordSourceLanguageCode = item.sourceLanguageCode
             word.loanwordIsWasei = item.isWasei
@@ -755,7 +752,7 @@ struct BuiltInWordBookService {
         }
     }
 
-    private func makeWord(from record: CSVRecord, wordBook: WordBook, now: Date) -> VocabularyWord {
+    private func makeWord(from record: CSVRecord, wordBook: WordBook?, now: Date) -> VocabularyWord {
         let fields = record.fields.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         let word = VocabularyWord(
             japanese: fields[0],

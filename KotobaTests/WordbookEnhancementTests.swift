@@ -145,6 +145,29 @@ final class WordbookEnhancementTests: XCTestCase {
         XCTAssertEqual(word.progress?.dueAt, Date(timeIntervalSinceReferenceDate: 12_000))
     }
 
+    func testDerivedSortRunsBeforePaginationWithCombinedFilters() throws {
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        let book = WordBook(name: "目标")
+        context.insert(book)
+        for count in [2, 5, 4, 1, 3] {
+            let word = makeWord("词\(count)", reading: "てれび", state: .review, lapseCount: count)
+            word.wordBook = book
+            context.insert(word)
+        }
+        try context.save()
+        var filters = allFilters()
+        filters.status = .difficult
+        filters.searchText = " ＴＥＲＥＢＩ "
+        filters.sort = .lapseCount
+        let page = try service.fetchWordPage(
+            in: context, scopedWordBookID: book.id, filters: filters, offset: 1, limit: 2
+        )
+        XCTAssertEqual(page.matchingCount, 4)
+        XCTAssertEqual(page.rows.map(\.expression), ["词4", "词3"])
+        XCTAssertTrue(page.hasNextPage)
+    }
+
     func testLargeFilteredWordbookReturnsOneExactPageWithoutRowFetches() throws {
         let container = try makeInMemoryTestContainer()
         let context = container.mainContext

@@ -60,7 +60,7 @@ struct RatingDistribution: Equatable, Sendable {
     let goodCount: Int
     let masteredCount: Int
 
-    var totalCount: Int { againCount + hardCount + goodCount + masteredCount }
+    nonisolated var totalCount: Int { againCount + hardCount + goodCount + masteredCount }
 }
 
 struct SpellingFirstPassAccuracy: Equatable, Sendable {
@@ -106,132 +106,94 @@ struct StudyStatisticsCalculator: Sendable {
         now: Date,
         range: StatisticsTimeRange = .sevenDays
     ) -> StudyStatistics {
-        let logs = uniqueLogs(input.logs)
-        let todayLogs = logs.filter { calendar.isDate($0.reviewedAt, inSameDayAs: now) }
-        let periodLogs = logsInRange(logs, range: range, calendar: calendar, now: now)
+        let today = calendar.startOfDay(for: now)
+        let days = (0..<range.rawValue).reversed().compactMap { offset in
+            calendar.date(byAdding: .day, value: -offset, to: today).map { calendar.startOfDay(for: $0) }
+        }
+        let period = Set(days)
+        let wordsByID = Dictionary(input.words.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<UUID>()
+        seen.reserveCapacity(input.logs.count)
+        var studyDays = Set<Date>()
+        var earliestDayByWord: [UUID: Date] = [:]
+        var lapseCounts: [UUID: Int] = [:]
+        var logsByDay: [Date: [StudyLogSnapshot]] = [:]
 
+        // Lifetime counts and streaks include the full history. Retain details only for the visible days.
+        for log in input.logs where seen.insert(log.id).inserted {
+            let day = calendar.startOfDay(for: log.reviewedAt)
+            studyDays.insert(day)
+            if let wordID = log.wordID {
+                earliestDayByWord[wordID] = min(day, earliestDayByWord[wordID] ?? day)
+                if log.rating == .again && (log.previousState == .review || log.previousState == .relearning) {
+                    lapseCounts[wordID, default: 0] += 1
+                }
+            }
+            if period.contains(day) {
+                logsByDay[day, default: []].append(log)
+            }
+        }
+
+        let activity = days.map { day in
+            let logs = logsByDay[day] ?? []
+            return DailyStudyActivity(
+                day: day,
+                totalCount: logs.count,
+                newWordCount: Set(logs.compactMap { $0.previousState == .new ? $0.wordID : nil }).count,
+                reviewCount: logs.count { $0.previousState != .new }
+            )
+        }
+        let periodLogs = logsByDay.values.joined()
+        var ratings: [ReviewRating: Int] = [:]
+        var manualMastery = 0
+        var automaticMastery = 0
+        for log in periodLogs {
+            ratings[log.rating, default: 0] += 1
+            if log.nextState == .suspended {
+                if log.rating == .easy { manualMastery += 1 }
+                if log.rating == .good { automaticMastery += 1 }
+            }
+        }
+
+        let distribution = RatingDistribution(
+            againCount: ratings[.again, default: 0],
+            hardCount: ratings[.hard, default: 0],
+            goodCount: ratings[.good, default: 0],
+            masteredCount: ratings[.easy, default: 0]
+        )
         return StudyStatistics(
-            todayNewWordCount: newWordCount(from: todayLogs),
-            todayReviewCount: todayLogs.filter { $0.previousState != .new }.count,
-            totalLearnedWordCount: Set(logs.compactMap(\.wordID)).count,
-            totalReviewCount: logs.count,
-            currentStreakDays: currentStreakDays(from: logs, calendar: calendar, now: now),
+            todayNewWordCount: activity.last?.newWordCount ?? 0,
+            todayReviewCount: activity.last?.reviewCount ?? 0,
+            totalLearnedWordCount: earliestDayByWord.count,
+            totalReviewCount: seen.count,
+            currentStreakDays: currentStreakDays(studyDays: studyDays, calendar: calendar, today: today),
             selectedRange: range,
-            periodFormalReviewCount: periodLogs.count,
-            periodNewlyLearnedWordCount: newlyLearnedWordCount(
-                allLogs: logs,
-                periodLogs: periodLogs
-            ),
-            periodManualMasteryCount: periodLogs.filter {
-                $0.rating == .easy && $0.nextState == .suspended
-            }.count,
-            periodAutomaticMasteryCount: periodLogs.filter {
-                $0.rating == .good && $0.nextState == .suspended
-            }.count,
-            ratingDistribution: ratingDistribution(from: periodLogs),
-            spellingFirstPassAccuracy: spellingFirstPassAccuracy(
-                from: periodLogs,
-                words: input.words
-            ),
-            recentDailyActivity: recentDailyActivity(
-                from: periodLogs,
-                dayCount: range.rawValue,
-                calendar: calendar,
-                now: now
-            ),
-            topLapsedWords: topLapsedWords(from: logs, words: input.words)
+            periodFormalReviewCount: distribution.totalCount,
+            periodNewlyLearnedWordCount: earliestDayByWord.values.count { period.contains($0) },
+            periodManualMasteryCount: manualMastery,
+            periodAutomaticMasteryCount: automaticMastery,
+            ratingDistribution: distribution,
+            spellingFirstPassAccuracy: spellingFirstPassAccuracy(from: periodLogs, wordsByID: wordsByID),
+            recentDailyActivity: activity,
+            topLapsedWords: topLapsedWords(lapseCounts: lapseCounts, wordsByID: wordsByID)
         )
     }
 
-    nonisolated func currentStreakDays(
-        from logs: [StudyLogSnapshot],
-        calendar: Calendar,
-        now: Date
-    ) -> Int {
-        let studyDays = Set(logs.map { calendar.startOfDay(for: $0.reviewedAt) })
-        var cursor = calendar.startOfDay(for: now)
+    nonisolated private func currentStreakDays(studyDays: Set<Date>, calendar: Calendar, today: Date) -> Int {
+        var cursor = today
         var streak = 0
-
         while studyDays.contains(cursor) {
             streak += 1
             guard let previousDay = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
-            cursor = previousDay
+            cursor = calendar.startOfDay(for: previousDay)
         }
         return streak
     }
 
-    nonisolated private func uniqueLogs(_ logs: [StudyLogSnapshot]) -> [StudyLogSnapshot] {
-        var seen = Set<UUID>()
-        return logs.filter { seen.insert($0.id).inserted }
-    }
-
-    nonisolated private func recentDailyActivity(
-        from logs: [StudyLogSnapshot],
-        dayCount: Int,
-        calendar: Calendar,
-        now: Date
-    ) -> [DailyStudyActivity] {
-        let grouped = Dictionary(grouping: logs) { calendar.startOfDay(for: $0.reviewedAt) }
-        let today = calendar.startOfDay(for: now)
-
-        return (0..<dayCount).reversed().compactMap { offset in
-            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            let dayLogs = grouped[day] ?? []
-            return DailyStudyActivity(
-                day: day,
-                totalCount: dayLogs.count,
-                newWordCount: newWordCount(from: dayLogs),
-                reviewCount: dayLogs.filter { $0.previousState != .new }.count
-            )
-        }
-    }
-
-    nonisolated private func logsInRange(
-        _ logs: [StudyLogSnapshot],
-        range: StatisticsTimeRange,
-        calendar: Calendar,
-        now: Date
-    ) -> [StudyLogSnapshot] {
-        let today = calendar.startOfDay(for: now)
-        guard let start = calendar.date(byAdding: .day, value: -(range.rawValue - 1), to: today),
-              let end = calendar.date(byAdding: .day, value: 1, to: today) else {
-            return []
-        }
-        return logs.filter { $0.reviewedAt >= start && $0.reviewedAt < end }
-    }
-
-    nonisolated private func newlyLearnedWordCount(
-        allLogs: [StudyLogSnapshot],
-        periodLogs: [StudyLogSnapshot]
-    ) -> Int {
-        let periodLogIDs = Set(periodLogs.map(\.id))
-        var earliestByWordID: [UUID: StudyLogSnapshot] = [:]
-
-        for log in allLogs {
-            guard let wordID = log.wordID else { continue }
-            if let earliest = earliestByWordID[wordID], earliest.reviewedAt <= log.reviewedAt {
-                continue
-            }
-            earliestByWordID[wordID] = log
-        }
-
-        return earliestByWordID.values.filter { periodLogIDs.contains($0.id) }.count
-    }
-
-    nonisolated private func ratingDistribution(from logs: [StudyLogSnapshot]) -> RatingDistribution {
-        RatingDistribution(
-            againCount: logs.filter { $0.rating == .again }.count,
-            hardCount: logs.filter { $0.rating == .hard }.count,
-            goodCount: logs.filter { $0.rating == .good }.count,
-            masteredCount: logs.filter { $0.rating == .easy }.count
-        )
-    }
-
     nonisolated private func spellingFirstPassAccuracy(
-        from logs: [StudyLogSnapshot],
-        words: [StudyWordSnapshot]
+        from logs: some Sequence<StudyLogSnapshot>,
+        wordsByID: [UUID: StudyWordSnapshot]
     ) -> SpellingFirstPassAccuracy {
-        let wordsByID = Dictionary(uniqueKeysWithValues: words.map { ($0.id, $0) })
         var passedCount = 0
         var eligibleCount = 0
 
@@ -267,34 +229,24 @@ struct StudyStatisticsCalculator: Sendable {
         }
     }
 
-    nonisolated private func newWordCount(from logs: [StudyLogSnapshot]) -> Int {
-        Set(logs.compactMap { $0.previousState == .new ? $0.wordID : nil }).count
-    }
-
     nonisolated private func topLapsedWords(
-        from logs: [StudyLogSnapshot],
-        words: [StudyWordSnapshot]
+        lapseCounts: [UUID: Int],
+        wordsByID: [UUID: StudyWordSnapshot]
     ) -> [LapsedWordSummary] {
-        let wordsByID = Dictionary(uniqueKeysWithValues: words.map { ($0.id, $0) })
-        let lapseWordIDs = logs.compactMap { log -> UUID? in
-            guard log.rating == .again,
-                  log.previousState == .review || log.previousState == .relearning else { return nil }
-            return log.wordID
-        }
-
-        let groupedWordIDs = Dictionary(grouping: lapseWordIDs, by: { $0 })
-        let summaries: [LapsedWordSummary] = groupedWordIDs.compactMap { wordID, occurrences in
+        let summaries: [LapsedWordSummary] = lapseCounts.compactMap { wordID, count in
             guard let word = wordsByID[wordID] else { return nil }
             return LapsedWordSummary(
                 id: wordID,
                 expression: word.expression,
                 reading: word.reading,
                 meaningChinese: word.meaningChinese,
-                lapseCount: occurrences.count
+                lapseCount: count
             )
         }
         let sorted = summaries.sorted {
-            $0.lapseCount == $1.lapseCount ? $0.expression < $1.expression : $0.lapseCount > $1.lapseCount
+            if $0.lapseCount != $1.lapseCount { return $0.lapseCount > $1.lapseCount }
+            if $0.expression != $1.expression { return $0.expression < $1.expression }
+            return $0.id.uuidString < $1.id.uuidString
         }
         return Array(sorted.prefix(10))
     }

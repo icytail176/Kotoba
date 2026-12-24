@@ -213,6 +213,12 @@ nonisolated enum KotobaBackupValidationError: LocalizedError, Equatable, Sendabl
             return "UUID \(id.uuidString) 同时用于 \(firstEntity) 和 \(secondEntity)。"
         case .missingRequiredValue(let entity, let id, let field):
             return "备份中的 \(entity)（\(id.uuidString)）缺少必填字段 \(field)。"
+        case .missingReference("VocabularyWord", let id, _, nil):
+            return "有一个单词没有归属词书。单词编号为 \(id.uuidString)。"
+        case .missingReference("LearningProgress", let id, _, nil):
+            return "有一条学习进度没有关联单词。记录编号为 \(id.uuidString)。"
+        case .missingReference("ReviewLog", let id, _, nil):
+            return "有一条复习记录没有关联单词。记录编号为 \(id.uuidString)。"
         case .missingReference(let entity, let id, let field, let referencedID):
             return "备份中的 \(entity)（\(id.uuidString)）引用了不存在的 \(field)：\(referencedID?.uuidString ?? "nil")。"
         case .invalidNumber(let entity, let id, let field, let value):
@@ -251,7 +257,13 @@ nonisolated struct KotobaBackupService {
     }
 
     func exportBackup(in context: ModelContext, exportedAt: Date = Date()) throws -> Data {
-        try Self.encodeBackupSnapshot(makeBackup(in: context, exportedAt: exportedAt))
+        try encodeFullBackup(makeBackup(in: context, exportedAt: exportedAt))
+    }
+
+    func encodeFullBackup(_ snapshot: KotobaBackupFile) throws -> Data {
+        // A portable backup must pass restore checks without relying on the source database.
+        _ = try validateAndBuildImportPlan(for: snapshot, strategy: .merge, in: nil)
+        return try Self.encodeBackupSnapshot(snapshot)
     }
 
     /// Encodes an immutable DTO graph and is safe to run away from MainActor.
@@ -373,7 +385,7 @@ nonisolated struct KotobaBackupService {
             )
         }
 
-        try validateAndBuildImportPlan(for: backup, strategy: strategy, in: context)
+        var plan = try validateAndBuildImportPlan(for: backup, strategy: strategy, in: context)
 
         var insertedWordBookCount = 0
         var insertedWordCount = 0
@@ -383,12 +395,9 @@ nonisolated struct KotobaBackupService {
         var skippedCount = 0
 
         do {
-            try measurePhase("apply") {
-                var wordBooksByID = Dictionary(
-                    uniqueKeysWithValues: try context.fetch(FetchDescriptor<WordBook>()).map { ($0.id, $0) }
-                )
+            measurePhase("apply") {
                 for item in backup.wordBooks {
-                    if let existing = wordBooksByID[item.id] {
+                    if let existing = plan.books[item.id] {
                         if strategy == .overwriteByID || (strategy == .merge && item.updatedAt > existing.updatedAt) {
                             apply(item, to: existing)
                             updatedCount += 1
@@ -398,17 +407,15 @@ nonisolated struct KotobaBackupService {
                     } else {
                         let wordBook = makeWordBook(from: item)
                         context.insert(wordBook)
-                        wordBooksByID[wordBook.id] = wordBook
+                        plan.books[wordBook.id] = wordBook
                         insertedWordBookCount += 1
                     }
                 }
 
-                var wordsByID = Dictionary(
-                    uniqueKeysWithValues: try context.fetch(FetchDescriptor<VocabularyWord>()).map { ($0.id, $0) }
-                )
+                var additionsByBook: [UUID: [VocabularyWord]] = [:]
                 for item in backup.vocabularyWords {
-                    let wordBook = item.wordBookID.flatMap { wordBooksByID[$0] }
-                    if let existing = wordsByID[item.id] {
+                    let wordBook = item.wordBookID.flatMap { plan.books[$0] }
+                    if let existing = plan.words[item.id] {
                         if strategy == .overwriteByID || (strategy == .merge && item.updatedAt > existing.updatedAt) {
                             apply(item, to: existing, wordBook: wordBook)
                             updatedCount += 1
@@ -416,19 +423,24 @@ nonisolated struct KotobaBackupService {
                             skippedCount += 1
                         }
                     } else {
-                        let word = makeWord(from: item, wordBook: wordBook)
+                        let word = makeWord(from: item)
                         context.insert(word)
-                        wordsByID[word.id] = word
+                        plan.words[word.id] = word
+                        if let bookID = item.wordBookID {
+                            additionsByBook[bookID, default: []].append(word)
+                        }
                         insertedWordCount += 1
                     }
                 }
 
-                var progressByID = Dictionary(
-                    uniqueKeysWithValues: try context.fetch(FetchDescriptor<LearningProgress>()).map { ($0.id, $0) }
-                )
+                // One inverse-relationship update per book avoids repeatedly rebuilding its word array.
+                for (id, additions) in additionsByBook {
+                    plan.books[id]?.words.append(contentsOf: additions)
+                }
+
                 for item in backup.learningProgress {
-                    let word = item.wordID.flatMap { wordsByID[$0] }
-                    if let existing = progressByID[item.id] {
+                    let word = item.wordID.flatMap { plan.words[$0] }
+                    if let existing = plan.progress[item.id] {
                         if strategy == .overwriteByID || (strategy == .merge && item.updatedAt > existing.updatedAt) {
                             apply(item, to: existing, word: word)
                             updatedCount += 1
@@ -438,20 +450,13 @@ nonisolated struct KotobaBackupService {
                     } else {
                         let progress = makeProgress(from: item, word: word)
                         context.insert(progress)
-                        progressByID[progress.id] = progress
-                        if word?.progress == nil {
-                            word?.progress = progress
-                        }
                         insertedProgressCount += 1
                     }
                 }
 
-                var logsByID = Dictionary(
-                    uniqueKeysWithValues: try context.fetch(FetchDescriptor<ReviewLog>()).map { ($0.id, $0) }
-                )
                 for item in backup.reviewLogs {
-                    let word = item.wordID.flatMap { wordsByID[$0] }
-                    if let existing = logsByID[item.id] {
+                    let word = item.wordID.flatMap { plan.words[$0] }
+                    if let existing = plan.logs[item.id] {
                         if strategy == .overwriteByID {
                             apply(item, to: existing, word: word)
                             updatedCount += 1
@@ -461,8 +466,6 @@ nonisolated struct KotobaBackupService {
                     } else {
                         let log = makeReviewLog(from: item, word: word)
                         context.insert(log)
-                        logsByID[log.id] = log
-                        word?.reviewLogs.append(log)
                         insertedReviewLogCount += 1
                     }
                 }
@@ -487,20 +490,24 @@ nonisolated struct KotobaBackupService {
         )
     }
 
+    // Both phases use the same context. New books and words are also targets
+    // of later references, while incoming progress and log IDs are unique.
+    private struct ImportPlan {
+        var books: [UUID: WordBook]
+        var words: [UUID: VocabularyWord]
+        let progress: [UUID: LearningProgress]
+        let logs: [UUID: ReviewLog]
+    }
+
     /// Phase 1 of backup restore. This method is deliberately read-only: it
     /// validates the decoded DTO graph and the graph that would exist after the
     /// selected conflict strategy before Phase 2 mutates SwiftData.
     private func validateAndBuildImportPlan(
         for backup: KotobaBackupFile,
         strategy: KotobaBackupImportStrategy,
-        in context: ModelContext
-    ) throws {
+        in context: ModelContext?
+    ) throws -> ImportPlan {
         let incomingEntityByID = try measurePhase("preflight") {
-            try requireUniqueIDs(backup.wordBooks.map(\.id), entity: "WordBook")
-            try requireUniqueIDs(backup.vocabularyWords.map(\.id), entity: "VocabularyWord")
-            try requireUniqueIDs(backup.learningProgress.map(\.id), entity: "LearningProgress")
-            try requireUniqueIDs(backup.reviewLogs.map(\.id), entity: "ReviewLog")
-
             var incomingEntityByID: [UUID: String] = [:]
             try register(backup.wordBooks.map(\.id), entity: "WordBook", in: &incomingEntityByID)
             try register(backup.vocabularyWords.map(\.id), entity: "VocabularyWord", in: &incomingEntityByID)
@@ -530,37 +537,63 @@ nonisolated struct KotobaBackupService {
             return incomingEntityByID
         }
 
-        try measurePhase("plan") {
-            let localBooks = try context.fetch(FetchDescriptor<WordBook>())
-            let localWords = try context.fetch(FetchDescriptor<VocabularyWord>())
-            let localProgress = try context.fetch(FetchDescriptor<LearningProgress>())
-            let localLogs = try context.fetch(FetchDescriptor<ReviewLog>())
-        let localBookByID = Dictionary(uniqueKeysWithValues: localBooks.map { ($0.id, $0) })
-        let localWordByID = Dictionary(uniqueKeysWithValues: localWords.map { ($0.id, $0) })
-        let localProgressByID = Dictionary(uniqueKeysWithValues: localProgress.map { ($0.id, $0) })
-        let localLogByID = Dictionary(uniqueKeysWithValues: localLogs.map { ($0.id, $0) })
-
-        var localEntityByID: [UUID: String] = [:]
-        for (entity, ids) in [
-            ("WordBook", localBooks.map(\.id)),
-            ("VocabularyWord", localWords.map(\.id)),
-            ("LearningProgress", localProgress.map(\.id)),
-            ("ReviewLog", localLogs.map(\.id))
-        ] {
-            for id in ids where localEntityByID[id] == nil { localEntityByID[id] = entity }
+        return try measurePhase("plan") {
+            let plan: ImportPlan
+            if let context {
+                plan = ImportPlan(
+                    books: try index(context.fetch(FetchDescriptor<WordBook>()), by: \.id, entity: "WordBook"),
+                    words: try index(context.fetch(FetchDescriptor<VocabularyWord>()), by: \.id, entity: "VocabularyWord"),
+                    progress: try index(context.fetch(FetchDescriptor<LearningProgress>()), by: \.id, entity: "LearningProgress"),
+                    logs: try index(context.fetch(FetchDescriptor<ReviewLog>()), by: \.id, entity: "ReviewLog")
+                )
+            } else {
+                plan = ImportPlan(books: [:], words: [:], progress: [:], logs: [:])
+            }
+            try validateReferences(in: backup, plan: plan, incomingEntityByID: incomingEntityByID, strategy: strategy)
+            return plan
         }
+    }
+
+    private func index<Model>(_ models: [Model], by id: KeyPath<Model, UUID>, entity: String) throws -> [UUID: Model] {
+        var result: [UUID: Model] = [:]
+        result.reserveCapacity(models.count)
+        for model in models {
+            let key = model[keyPath: id]
+            guard result.updateValue(model, forKey: key) == nil else {
+                throw KotobaBackupValidationError.duplicateID(entity: entity, id: key)
+            }
+        }
+        return result
+    }
+
+    private func validateReferences(
+        in backup: KotobaBackupFile,
+        plan: ImportPlan,
+        incomingEntityByID: [UUID: String],
+        strategy: KotobaBackupImportStrategy
+    ) throws {
         for (id, entity) in incomingEntityByID {
-            if let localEntity = localEntityByID[id], localEntity != entity {
+            let conflict: String?
+            if entity != "WordBook", plan.books[id] != nil {
+                conflict = "WordBook"
+            } else if entity != "VocabularyWord", plan.words[id] != nil {
+                conflict = "VocabularyWord"
+            } else if entity != "LearningProgress", plan.progress[id] != nil {
+                conflict = "LearningProgress"
+            } else if entity != "ReviewLog", plan.logs[id] != nil {
+                conflict = "ReviewLog"
+            } else {
+                conflict = nil
+            }
+            if let conflict {
                 throw KotobaBackupValidationError.crossEntityIDConflict(
-                    id: id,
-                    firstEntity: localEntity,
-                    secondEntity: entity
+                    id: id, firstEntity: conflict, secondEntity: entity
                 )
             }
         }
 
-        let finalBookIDs = Set(localBookByID.keys).union(backup.wordBooks.map(\.id))
-        let finalWordIDs = Set(localWordByID.keys).union(backup.vocabularyWords.map(\.id))
+        let finalBookIDs = Set(plan.books.keys).union(backup.wordBooks.map(\.id))
+        let finalWordIDs = Set(plan.words.keys).union(backup.vocabularyWords.map(\.id))
 
         for word in backup.vocabularyWords {
             guard let bookID = word.wordBookID, finalBookIDs.contains(bookID) else {
@@ -597,12 +630,12 @@ nonisolated struct KotobaBackupService {
         // This catches both duplicate progress inside the backup and collisions
         // between an incoming progress and a different local progress.
         var finalWordIDByProgressID: [UUID: UUID] = [:]
-        for progress in localProgress {
+        for progress in plan.progress.values {
             if let wordID = progress.word?.id { finalWordIDByProgressID[progress.id] = wordID }
         }
         for item in backup.learningProgress {
             guard let incomingWordID = item.wordID else { continue }
-            if let existing = localProgressByID[item.id] {
+            if let existing = plan.progress[item.id] {
                 if strategy == .overwriteByID || (strategy == .merge && item.updatedAt > existing.updatedAt) {
                     finalWordIDByProgressID[item.id] = incomingWordID
                 }
@@ -610,17 +643,9 @@ nonisolated struct KotobaBackupService {
                 finalWordIDByProgressID[item.id] = incomingWordID
             }
         }
-        var progressCountByWordID: [UUID: Int] = [:]
-        for wordID in finalWordIDByProgressID.values {
-            progressCountByWordID[wordID, default: 0] += 1
-            if progressCountByWordID[wordID, default: 0] > 1 {
-                throw KotobaBackupValidationError.multipleProgress(wordID: wordID)
-            }
-        }
-
-        // Keep these lookups part of the preflight so UUID collisions are fully
-        // resolved before any mutation begins.
-            _ = localLogByID
+        var seenWordIDs = Set<UUID>()
+        for wordID in finalWordIDByProgressID.values where !seenWordIDs.insert(wordID).inserted {
+            throw KotobaBackupValidationError.multipleProgress(wordID: wordID)
         }
     }
 
@@ -633,16 +658,12 @@ nonisolated struct KotobaBackupService {
         return try operation()
     }
 
-    private func requireUniqueIDs(_ ids: [UUID], entity: String) throws {
-        var seen = Set<UUID>()
-        for id in ids where !seen.insert(id).inserted {
-            throw KotobaBackupValidationError.duplicateID(entity: entity, id: id)
-        }
-    }
-
     private func register(_ ids: [UUID], entity: String, in entities: inout [UUID: String]) throws {
         for id in ids {
-            if let existing = entities[id], existing != entity {
+            if let existing = entities[id] {
+                if existing == entity {
+                    throw KotobaBackupValidationError.duplicateID(entity: entity, id: id)
+                }
                 throw KotobaBackupValidationError.crossEntityIDConflict(
                     id: id,
                     firstEntity: existing,
@@ -746,7 +767,7 @@ nonisolated struct KotobaBackupService {
         )
     }
 
-    private func makeWord(from backup: BackupVocabularyWord, wordBook: WordBook?) -> VocabularyWord {
+    private func makeWord(from backup: BackupVocabularyWord) -> VocabularyWord {
         VocabularyWord(
             id: backup.id,
             japanese: backup.japanese,
@@ -764,8 +785,7 @@ nonisolated struct KotobaBackupService {
             loanwordSourceTerm: backup.loanwordSourceTerm,
             loanwordSourceLanguageCode: backup.loanwordSourceLanguageCode,
             loanwordIsWasei: backup.loanwordIsWasei ?? false,
-            loanwordIsPartial: backup.loanwordIsPartial ?? false,
-            wordBook: wordBook
+            loanwordIsPartial: backup.loanwordIsPartial ?? false
         )
     }
 

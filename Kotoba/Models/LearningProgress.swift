@@ -56,28 +56,24 @@ final class LearningProgress {
 
 }
 
-enum StudyDuePolicy {
-    nonisolated static func isDue(
-        state: LearningState,
-        dueAt: Date,
-        now: Date,
-        calendar: Calendar = .current
-    ) -> Bool {
+struct StudyDuePolicy: Sendable {
+    private let now: Date
+    private let startOfTomorrow: Date
+
+    nonisolated init(now: Date, calendar: Calendar = .current) {
+        self.now = now
+        // Compute the local day boundary once per batch, including 23- and 25-hour days.
+        startOfTomorrow = calendar.dateInterval(of: .day, for: now)?.end ?? now
+    }
+
+    nonisolated func isDue(state: LearningState, dueAt: Date) -> Bool {
         switch state {
         case .learning, .relearning:
             return dueAt <= now
         case .review:
-            return calendar.startOfDay(for: dueAt) <= calendar.startOfDay(for: now)
+            return dueAt < startOfTomorrow
         case .new, .suspended:
             return false
         }
-    }
-
-    static func isDue(
-        progress: LearningProgress,
-        now: Date,
-        calendar: Calendar = .current
-    ) -> Bool {
-        isDue(state: progress.state, dueAt: progress.dueAt, now: now, calendar: calendar)
     }
 }

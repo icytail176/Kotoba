@@ -116,7 +116,8 @@ Gatekeeper を無効にしたり、システム全体のセキュリティ設定
 
 ## 現在のバージョン
 
-Kotoba 0.2.1 (Build 3)
+- `main` のソースコードは Kotoba 0.2.1 (Build 4) です。
+- GitHub Releases の `v0.2.1` は Build 3 です。
 
 ## 開発情報
 
@@ -283,7 +284,8 @@ You do not need to disable Gatekeeper or change system-wide security settings.
 
 ## Current Version
 
-Kotoba 0.2.1 (Build 3)
+- The `main` branch builds Kotoba 0.2.1 (Build 4).
+- The `v0.2.1` download on GitHub Releases is Build 3.
 
 ## Development
 

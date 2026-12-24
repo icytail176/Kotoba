@@ -50,6 +50,60 @@ final class KotobaBackupServiceTests: XCTestCase {
         XCTAssertTrue(importedWord.loanwordIsPartial)
         XCTAssertEqual(importedWord.reviewLogs.first?.typedAnswer, "かくに")
         XCTAssertEqual(importedWord.reviewLogs.first?.errorTypes, [.reading, .spelling])
+        let freshContext = ModelContext(targetContainer)
+        let reloaded = try XCTUnwrap(freshContext.fetch(FetchDescriptor<VocabularyWord>()).first)
+        XCTAssertEqual(reloaded.reviewLogs.map(\.id), decoded.reviewLogs.map(\.id))
+        XCTAssertEqual(reloaded.progress?.id, decoded.learningProgress.first?.id)
+        XCTAssertEqual(reloaded.wordBook?.words.map(\.id), [ids.wordID])
+    }
+
+    func testRestorePreservesBookMembershipForNewAndExistingDestinations() throws {
+        let source = try makeInMemoryTestContainer()
+        let first = try seedBackupFixture(in: source.mainContext)
+        let second = try seedBackupFixture(in: source.mainContext)
+        let service = KotobaBackupService()
+        let data = try service.exportBackup(in: source.mainContext)
+        let target = try makeInMemoryTestContainer()
+        let existingBook = WordBook(id: first.wordBookID, name: "本地词书")
+        let existingWord = VocabularyWord(
+            japanese: "学生", kana: "がくせい", chineseMeaning: "学生", jlptLevel: "N5", wordBook: existingBook
+        )
+        target.mainContext.insert(existingBook)
+        target.mainContext.insert(existingWord)
+        try target.mainContext.save()
+
+        _ = try service.importBackup(from: data, strategy: .merge, in: target.mainContext)
+        _ = try service.importBackup(from: data, strategy: .merge, in: target.mainContext)
+
+        let fresh = ModelContext(target)
+        let books = try fresh.fetch(FetchDescriptor<WordBook>())
+        let firstBook = try XCTUnwrap(books.first { $0.id == first.wordBookID })
+        let secondBook = try XCTUnwrap(books.first { $0.id == second.wordBookID })
+        XCTAssertEqual(Set(firstBook.words.map(\.id)), [first.wordID, existingWord.id])
+        XCTAssertEqual(secondBook.words.map(\.id), [second.wordID])
+        for word in (firstBook.words + secondBook.words) where word.id != existingWord.id {
+            XCTAssertEqual(word.progress?.word?.id, word.id)
+            XCTAssertEqual(word.reviewLogs.compactMap { $0.word?.id }, [word.id])
+        }
+        XCTAssertEqual(try persistentCounts(in: fresh), [2, 3, 2, 2])
+    }
+
+    func testPreflightRejectsIncomingWordIDAlreadyUsedByLocalBook() throws {
+        let source = try makeInMemoryTestContainer()
+        let ids = try seedBackupFixture(in: source.mainContext)
+        let service = KotobaBackupService()
+        let data = try service.exportBackup(in: source.mainContext)
+        let target = try makeInMemoryTestContainer()
+        let context = target.mainContext
+        context.insert(WordBook(id: ids.wordID, name: "本地词书"))
+        try context.save()
+        XCTAssertThrowsError(try service.importBackup(from: data, strategy: .overwriteByID, in: context)) { error in
+            guard case KotobaBackupValidationError.crossEntityIDConflict = error else {
+                return XCTFail("Unexpected error \(error)")
+            }
+        }
+        XCTAssertEqual(try persistentCounts(in: context), [1, 0, 0, 0])
+        XCTAssertFalse(context.hasChanges)
     }
 
     func testImportingSameV2BackupWithMergeDoesNotCreateDuplicates() throws {
@@ -191,6 +245,27 @@ final class KotobaBackupServiceTests: XCTestCase {
         let skip = try service.importBackup(from: data, strategy: .skipDuplicates, in: target.mainContext)
         XCTAssertEqual(word.chineseMeaning, "跳过保留")
         XCTAssertGreaterThan(skip.skippedCount, 0)
+    }
+
+    func testFullExportRejectsUnlinkedProgressWithoutChangingAnyRecords() throws {
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        _ = try seedBackupFixture(in: context)
+        let unlinked = LearningProgress(reviewCount: 7)
+        context.insert(unlinked)
+        try context.save()
+
+        let service = KotobaBackupService()
+        XCTAssertThrowsError(try service.exportBackup(in: context)) { error in
+            XCTAssertEqual(error as? KotobaBackupValidationError, .missingReference(
+                entity: "LearningProgress", id: unlinked.id, field: "wordID", referencedID: nil
+            ))
+        }
+        XCTAssertFalse(context.hasChanges)
+        let reloaded = ModelContext(container)
+        XCTAssertEqual(try persistentCounts(in: reloaded), [1, 1, 2, 1])
+        let snapshot = try service.makeBackup(in: reloaded)
+        XCTAssertEqual(snapshot.learningProgress.first { $0.id == unlinked.id }?.reviewCount, 7)
     }
 
     func testPreflightRejectsMissingReferencesWithoutChangingDatabase() throws {

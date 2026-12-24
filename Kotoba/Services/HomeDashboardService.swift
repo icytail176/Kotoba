@@ -76,19 +76,9 @@ struct HomeDashboardService {
                 word.wordBook?.id == selectedBookID && !word.isArchived
             })
             descriptor.includePendingChanges = true
+            descriptor.relationshipKeyPathsForPrefetching = [\.progress]
             let words = try context.fetch(descriptor)
-            let remainingNewWordCount = words.filter { $0.progress?.state == .new }.count
-            let dueReviewCount = words.filter { word in
-                guard let progress = word.progress else {
-                    return false
-                }
-
-                return StudyDuePolicy.isDue(progress: progress, now: now, calendar: calendar)
-            }.count
-            let reviewingWordCount = words.filter {
-                LearningStatePresentation.isReviewing($0.progress?.state)
-            }.count
-            let masteredWordCount = words.filter { $0.progress?.state == .suspended }.count
+            let (counts, forecast) = Self.progressSummary(words: words, now: now, calendar: calendar)
 
             return (
                 HomeDashboardSnapshot(
@@ -96,11 +86,11 @@ struct HomeDashboardService {
                     wordBookName: selectedBook.name,
                     wordBookDescription: selectedBook.bookDescription,
                     totalWordCount: words.count,
-                    remainingNewWordCount: remainingNewWordCount,
-                    dueReviewCount: dueReviewCount,
-                    reviewingWordCount: reviewingWordCount,
-                    masteredWordCount: masteredWordCount,
-                    reviewForecast: Self.reviewForecast(words: words, now: now, calendar: calendar),
+                    remainingNewWordCount: counts.newWordCount,
+                    dueReviewCount: counts.dueReviewCount,
+                    reviewingWordCount: counts.reviewingWordCount,
+                    masteredWordCount: counts.masteredWordCount,
+                    reviewForecast: forecast,
                     hasWordBooks: true,
                     isBuiltInWordBook: selectedBook.isBuiltIn,
                     example: randomExample(from: words)
@@ -116,27 +106,38 @@ struct HomeDashboardService {
         now: Date,
         calendar: Calendar
     ) -> [ReviewForecastBucket] {
+        progressSummary(words: words, now: now, calendar: calendar).forecast
+    }
+
+    nonisolated private static func progressSummary(
+        words: [VocabularyWord],
+        now: Date,
+        calendar: Calendar
+    ) -> (counts: WordBookSummaryCounts, forecast: [ReviewForecastBucket]) {
+        let duePolicy = StudyDuePolicy(now: now, calendar: calendar)
         let today = calendar.startOfDay(for: now)
-        var counts = Array(repeating: 0, count: 7)
+        let days = (0...7).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: today).map { calendar.startOfDay(for: $0) }
+        }
+        var dailyCounts = Array(repeating: 0, count: days.dropLast().count)
+        var counts = WordBookSummaryCounts()
 
         for word in words where !word.isArchived {
-            guard let progress = word.progress,
-                  progress.state == .learning
-                    || progress.state == .relearning
-                    || progress.state == .review else {
-                continue
-            }
+            guard let progress = word.progress else { continue }
+            let state = progress.state
+            let dueAt = progress.dueAt
+            counts.include(state: state, dueAt: dueAt, duePolicy: duePolicy)
 
-            let dueDay = calendar.startOfDay(for: progress.dueAt)
-            let offset = max(0, calendar.dateComponents([.day], from: today, to: dueDay).day ?? 0)
-            guard counts.indices.contains(offset) else { continue }
-            counts[offset] += 1
+            // The forecast includes later learning steps today. The due count waits for their exact time.
+            guard state == .learning || state == .relearning || state == .review,
+                  let offset = dailyCounts.indices.first(where: { dueAt < days[$0 + 1] }) else { continue }
+            dailyCounts[offset] += 1
         }
 
-        return counts.indices.compactMap { offset in
-            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { return nil }
-            return ReviewForecastBucket(dayOffset: offset, day: day, reviewCount: counts[offset])
+        let forecast = dailyCounts.indices.map { offset in
+            ReviewForecastBucket(dayOffset: offset, day: days[offset], reviewCount: dailyCounts[offset])
         }
+        return (counts, forecast)
     }
 
     func randomExample(from words: [VocabularyWord]) -> HomeExample? {
