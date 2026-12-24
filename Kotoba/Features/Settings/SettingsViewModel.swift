@@ -43,6 +43,8 @@ final class SettingsViewModel: ObservableObject {
     @Published var isBackupImportConfirmationPresented = false
     @Published var backupImportStrategy: KotobaBackupImportStrategy = .merge
     @Published private(set) var isImportingBackup = false
+    @Published private(set) var isReadingLocalBackup = false
+    @Published private(set) var backupImportSummary: String?
     @Published private(set) var backupImportStatus: String?
     @Published private(set) var backupExportKind: KotobaBackupExportKind = .full
     @Published var errorMessage: String?
@@ -52,6 +54,7 @@ final class SettingsViewModel: ObservableObject {
     private let backupService: KotobaBackupService
     private var backupImporter: (any KotobaBackupImporting)?
     private var pendingBackupImportData: Data?
+    private var localExportDay: String?
     private var backupExportTask: Task<Void, Never>?
     private var backupImportTask: Task<Void, Never>?
 
@@ -66,6 +69,7 @@ final class SettingsViewModel: ObservableObject {
     }
 
     var defaultBackupFileName: String {
+        if let localExportDay { return "Kotoba_Backup_\(localExportDay).json" }
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
         return "\(backupExportKind.fileNamePrefix)_\(formatter.string(from: Date())).json"
@@ -93,6 +97,7 @@ final class SettingsViewModel: ObservableObject {
 
     func prepareFullBackupExport(context: ModelContext) {
         backupExportTask?.cancel()
+        localExportDay = nil
         backupDocument = nil
         backupExportWarning = nil
         successMessage = nil
@@ -136,11 +141,39 @@ final class SettingsViewModel: ObservableObject {
 
     func handleBackupExportCompletion(_ result: Result<URL, Error>) {
         backupDocument = nil
+        localExportDay = nil
         switch result {
         case .success:
             successMessage = backupExportKind.successMessage
         case .failure(let error):
             errorMessage = "备份导出失败：\(error.localizedDescription)"
+        }
+    }
+
+    enum LocalAction { case export, restore }
+
+    func prepareLocalBackup(
+        _ entry: LocalBackup, from backups: AutomaticBackupCoordinator, action: LocalAction
+    ) async {
+        guard !isReadingLocalBackup, !isImportingBackup, !backups.isRestoring else { return }
+        backupExportTask?.cancel()
+        isReadingLocalBackup = true
+        defer { isReadingLocalBackup = false }
+        errorMessage = nil
+        successMessage = nil
+        do {
+            let data = try await backups.data(for: entry)
+            switch action {
+            case .export:
+                localExportDay = entry.day
+                backupExportKind = .full
+                backupDocument = KotobaBackupDocument(data: data)
+                isBackupExporterPresented = true
+            case .restore:
+                stage(data, date: entry.date, books: entry.bookCount, words: entry.wordCount, logs: entry.logCount)
+            }
+        } catch {
+            errorMessage = "无法读取本地备份：\(error.localizedDescription)"
         }
     }
 
@@ -167,7 +200,13 @@ final class SettingsViewModel: ObservableObject {
             throw KotobaBackupImportError.alreadyInProgress
         }
 
-        _ = try backupService.decodeBackup(from: data)
+        let snapshot = try backupService.decodeBackup(from: data)
+        stage(data, date: snapshot.exportedAt, books: snapshot.wordBooks.count,
+              words: snapshot.vocabularyWords.count, logs: snapshot.reviewLogs.count)
+    }
+
+    private func stage(_ data: Data, date: Date, books: Int, words: Int, logs: Int) {
+        backupImportSummary = "\(date.formatted(date: .abbreviated, time: .shortened)) · \(books) 本词书 · \(words) 个词条 · \(logs) 条复习记录"
         pendingBackupImportData = data
         backupImportStrategy = .merge
         isBackupImportConfirmationPresented = true
@@ -177,10 +216,11 @@ final class SettingsViewModel: ObservableObject {
     func cancelBackupImport() {
         guard !isImportingBackup else { return }
         pendingBackupImportData = nil
+        backupImportSummary = nil
         isBackupImportConfirmationPresented = false
     }
 
-    func confirmBackupImport(context: ModelContext) {
+    func confirmBackupImport(context: ModelContext, automaticBackups: AutomaticBackupCoordinator? = nil) {
         guard !isImportingBackup, let pendingBackupImportData else {
             return
         }
@@ -196,10 +236,12 @@ final class SettingsViewModel: ObservableObject {
 
         backupImportTask = Task { [weak self, importer, pendingBackupImportData, strategy, context] in
             do {
-                let result = try await importer.importBackup(
-                from: pendingBackupImportData,
-                    strategy: strategy
-                )
+                try await automaticBackups?.beginRestore()
+                var changed = false
+                defer { automaticBackups?.finishRestore(changed: changed) }
+                let result = try await importer.importBackup(from: pendingBackupImportData, strategy: strategy)
+                changed = result.insertedWordBookCount + result.insertedWordCount + result.insertedProgressCount
+                    + result.insertedReviewLogCount + result.updatedCount > 0
 
                 // SwiftData publishes saves from the sibling context. Processing
                 // pending changes here ensures observation is delivered before
@@ -208,6 +250,7 @@ final class SettingsViewModel: ObservableObject {
                 StudyStatisticsService.invalidateCache()
 
                 self?.pendingBackupImportData = nil
+                self?.backupImportSummary = nil
                 self?.isBackupImportConfirmationPresented = false
                 self?.successMessage = "备份导入完成：新增词书 \(result.insertedWordBookCount)，新增词条 \(result.insertedWordCount)，新增复习记录 \(result.insertedReviewLogCount)。"
             } catch {

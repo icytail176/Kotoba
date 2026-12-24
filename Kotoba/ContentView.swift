@@ -10,6 +10,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.automaticBackups) private var automaticBackups
     @State private var selection: AppSection? = .today
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var migrationErrorMessage: String?
@@ -87,6 +88,7 @@ struct ContentView: View {
     }
 
     private func loadInitialWordBooks() async {
+        guard automaticBackups?.isReady != true else { return }
         do {
             _ = try await BuiltInWordBookInitializationCoordinator.shared.loadIfNeeded(in: modelContext)
             try PerformanceTrace.measure("Legacy word migration") {
@@ -99,6 +101,8 @@ struct ContentView: View {
             #endif
             migrationErrorMessage = error.localizedDescription
         }
+        // Existing backups must remain accessible even if a bundled CSV failed to load.
+        await automaticBackups?.start(observing: modelContext)
     }
 }
 

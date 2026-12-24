@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.automaticBackups) private var automaticBackups
     @AppStorage(AppSettings.studyGroupNewWordCountKey) private var studyGroupNewWordCount = AppSettings.defaultStudyGroupNewWordCount
     @AppStorage(AppSettings.reviewGroupWordCountKey) private var reviewGroupWordCount = AppSettings.defaultReviewGroupWordCount
     @StateObject private var viewModel = SettingsViewModel()
@@ -52,6 +53,12 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                .disabled(viewModel.isReadingLocalBackup || automaticBackups?.isRestoring == true)
+
+                if let automaticBackups {
+                    AutomaticBackupSection(backups: automaticBackups, model: viewModel)
+                }
+
                 Section("数据来源") {
                     ForEach(AppAttribution.all) { attribution in
                         AttributionRow(attribution: attribution)
@@ -98,10 +105,11 @@ struct SettingsView: View {
         .sheet(isPresented: $viewModel.isBackupImportConfirmationPresented) {
             BackupImportConfirmationSheet(
                 strategy: $viewModel.backupImportStrategy,
+                summary: viewModel.backupImportSummary,
                 isImporting: viewModel.isImportingBackup,
                 statusText: viewModel.backupImportStatus,
                 onCancel: { viewModel.cancelBackupImport() },
-                onConfirm: { viewModel.confirmBackupImport(context: modelContext) }
+                onConfirm: { viewModel.confirmBackupImport(context: modelContext, automaticBackups: automaticBackups) }
             )
         }
         .alert("数据未通过恢复检查", isPresented: messageBinding($viewModel.backupExportWarning)) {
@@ -168,6 +176,7 @@ private struct AttributionRow: View {
 
 private struct BackupImportConfirmationSheet: View {
     @Binding var strategy: KotobaBackupImportStrategy
+    let summary: String?
     let isImporting: Bool
     let statusText: String?
     let onCancel: () -> Void
@@ -178,22 +187,23 @@ private struct BackupImportConfirmationSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("导入备份").font(.title3.weight(.semibold))
-            Text("导入会修改本地词书、学习进度和复习记录。请选择处理重复数据的方式。")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Picker("导入策略", selection: $strategy) {
-                ForEach(KotobaBackupImportStrategy.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .disabled(isImporting)
-            if isImporting {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(statusText ?? "正在导入备份…")
+                    if let summary { Text(summary).font(.callout) }
+                    Text("导入会修改词书、学习进度和复习记录，保留本机独有的词。建议先另存当前数据，再选择重复数据的处理方式。")
                         .foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-            }
+                        .fixedSize(horizontal: false, vertical: true)
+                    Picker("导入策略", selection: $strategy) {
+                        ForEach(KotobaBackupImportStrategy.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(isImporting)
+                    if isImporting {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text(statusText ?? "正在导入备份…")
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
                 }
                 .padding(24)
             }

@@ -18,6 +18,8 @@ enum KotobaRuntime {
 
 @main
 struct KotobaApp: App {
+    @State private var database: KotobaDatabaseRootView.LoadState = .loading
+
     init() {
         #if !DEBUG
         guard !KotobaRuntime.isRunningTests else { return }
@@ -29,7 +31,7 @@ struct KotobaApp: App {
 
     var body: some Scene {
         WindowGroup {
-            KotobaDatabaseRootView()
+            KotobaDatabaseRootView(loadState: $database)
         }
         .defaultSize(KotobaWindowSizing.defaultSize(for: NSScreen.main?.visibleFrame.size))
     }
@@ -59,14 +61,18 @@ enum KotobaWindowSizing {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var automaticBackups: AutomaticBackupCoordinator? = nil
+}
+
 private struct KotobaDatabaseRootView: View {
-    private enum LoadState {
+    enum LoadState {
         case loading
-        case ready(ModelContainer)
+        case ready(ModelContainer, AutomaticBackupCoordinator)
         case failed(String)
     }
 
-    @State private var loadState: LoadState = .loading
+    @Binding var loadState: LoadState
 
     var body: some View {
         Group {
@@ -74,9 +80,10 @@ private struct KotobaDatabaseRootView: View {
             case .loading:
                 ProgressView("正在打开学习数据库…")
                     .frame(minWidth: 520, minHeight: 320)
-            case .ready(let container):
+            case .ready(let container, let backups):
                 ContentView()
                     .modelContainer(container)
+                    .environment(\.automaticBackups, backups)
             case .failed(let message):
                 databaseErrorView(message: message)
             }
@@ -85,6 +92,7 @@ private struct KotobaDatabaseRootView: View {
             guard !KotobaRuntime.isRunningTests else { return }
             guard case .loading = loadState else { return }
             await Task.yield()
+            guard case .loading = loadState else { return }
             openDatabase()
         }
     }
@@ -125,11 +133,11 @@ private struct KotobaDatabaseRootView: View {
 
     private func openDatabase() {
         do {
-            loadState = .ready(
-                try PerformanceTrace.measure("Default model container creation") {
-                    try KotobaStore.makeDefaultContainer()
-                }
-            )
+            let container = try PerformanceTrace.measure("Default model container creation") {
+                try KotobaStore.makeDefaultContainer()
+            }
+            let backups = AutomaticBackupCoordinator(container: container, storeURL: KotobaStore.defaultStoreURL)
+            loadState = .ready(container, backups)
         } catch {
             loadState = .failed(error.localizedDescription)
         }

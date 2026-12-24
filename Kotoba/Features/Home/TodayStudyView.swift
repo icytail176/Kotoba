@@ -10,6 +10,7 @@ import SwiftUI
 
 struct TodayStudyView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.automaticBackups) private var automaticBackups
     @AppStorage(AppSettings.studyGroupNewWordCountKey) private var studyGroupNewWordCount = AppSettings.defaultStudyGroupNewWordCount
     @AppStorage(AppSettings.reviewGroupWordCountKey) private var reviewGroupWordCount = AppSettings.defaultReviewGroupWordCount
     @AppStorage(AppSettings.selectedWordBookIDKey) private var selectedWordBookID = ""
@@ -43,6 +44,9 @@ struct TodayStudyView: View {
         }
         .task(id: selectedWordBookID) {
             reloadDashboard()
+        }
+        .onChange(of: automaticBackups?.restoreVersion) {
+            if activeSessionMode == nil { reloadDashboard() }
         }
         .onChange(of: studyGroupNewWordCount) {
             reloadDashboard()
