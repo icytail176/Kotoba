@@ -15,6 +15,7 @@ struct KeyboardShortcutReference {
 
     static let sections: [Section] = [
         Section(title: "今日学习", items: [
+            Item(action: "继续未完成的学习组", keys: "Enter"),
             Item(action: "学习新词", keys: "L"),
             Item(action: "复习旧词", keys: "R")
         ]),
@@ -24,7 +25,7 @@ struct KeyboardShortcutReference {
             Item(action: "熟练", keys: "Delete / Backspace"),
             Item(action: "切换卡片页", keys: "← / →"),
             Item(action: "收藏或取消收藏", keys: "F"),
-            Item(action: "退出本组", keys: "Escape")
+            Item(action: "暂停并返回首页", keys: "Escape")
         ]),
         Section(title: "拼写", items: [
             Item(action: "提交 / 下一题", keys: "Enter"),

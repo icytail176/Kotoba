@@ -23,7 +23,7 @@ enum SpellingQuestionDirection: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct SpellingQuestion: Identifiable, Equatable {
+struct SpellingQuestion: Identifiable, Equatable, Codable {
     let id: UUID
     let wordID: UUID
     let direction: SpellingQuestionDirection

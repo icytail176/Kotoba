@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor
 final class SpellingSessionViewModel: ObservableObject {
-    enum Phase: String, Equatable {
+    enum Phase: String, Equatable, Codable {
         case expression
         case reading
         case completed
@@ -32,7 +32,7 @@ final class SpellingSessionViewModel: ObservableObject {
         let resultsByWordID: [UUID: WordResult]
     }
 
-    struct PhaseResult: Equatable {
+    struct PhaseResult: Equatable, Codable {
         var requiresSpelling = false
         var wrongCount = 0
         var usedHint = false
@@ -40,7 +40,7 @@ final class SpellingSessionViewModel: ObservableObject {
         var passedFirstTry = false
     }
 
-    struct WordResult: Equatable {
+    struct WordResult: Equatable, Codable {
         var expression = PhaseResult()
         var reading = PhaseResult()
         var lastTypedAnswer: String?
@@ -52,7 +52,7 @@ final class SpellingSessionViewModel: ObservableObject {
         var readingWrongCount: Int { reading.wrongCount }
     }
 
-    enum Feedback: Equatable { case correct, incorrect }
+    enum Feedback: Equatable, Codable { case correct, incorrect }
     enum QuestionState: Equatable { case answering, submitted }
     enum EnterActionResult: Equatable { case submitted, advanced, completed, ignored }
 
@@ -65,6 +65,10 @@ final class SpellingSessionViewModel: ObservableObject {
     @Published private(set) var summary: Summary?
     @Published var answer = ""
 
+    // Only committed actions trigger a write. The input field may contain IME marked text.
+    var onCheckpoint: (() -> Void)?
+    var canAct: () -> Bool = { true }
+    private var submittedAnswer: String?
     private let normalizer: SpellingAnswerNormalizer
     private let expressionQuestions: [SpellingQuestion]
     private let readingQuestions: [SpellingQuestion]
@@ -144,7 +148,8 @@ final class SpellingSessionViewModel: ObservableObject {
 
     @discardableResult
     func revealHint(isMarkedTextActive: Bool = false) -> Bool {
-        guard !isMarkedTextActive, canRevealHint, !isHintVisible, let question = currentQuestion else { return false }
+        guard canAct(), !isMarkedTextActive, canRevealHint, !isHintVisible, let question = currentQuestion else { return false }
+        defer { onCheckpoint?() }
         isHintVisible = true
         currentAppearanceUsedHint = true
         var result = resultsByWordID[question.wordID] ?? WordResult()
@@ -155,7 +160,9 @@ final class SpellingSessionViewModel: ObservableObject {
 
     @discardableResult
     func submitAnswer(isMarkedTextActive: Bool = false) -> Bool {
-        guard canSubmit(isMarkedTextActive: isMarkedTextActive), let question = currentQuestion else { return false }
+        guard canAct(), canSubmit(isMarkedTextActive: isMarkedTextActive), let question = currentQuestion else { return false }
+        defer { onCheckpoint?() }
+        submittedAnswer = answer
         let isReading = question.direction == .expressionToReading
         let isCorrect = normalizer.isCorrect(
             answer: answer,
@@ -216,7 +223,8 @@ final class SpellingSessionViewModel: ObservableObject {
     }
 
     func advance() {
-        guard isAnswerLocked else { return }
+        guard canAct(), isAnswerLocked, phase != .completed else { return }
+        defer { onCheckpoint?() }
         currentIndex += 1
         if currentIndex < questions.count {
             resetAppearance()
@@ -278,11 +286,104 @@ final class SpellingSessionViewModel: ObservableObject {
     }
 
     private func resetAppearance() {
+        submittedAnswer = nil
         answer = ""
         feedback = nil
         isAnswerLocked = false
         isHintVisible = false
         currentAppearanceHadWrong = false
         currentAppearanceUsedHint = false
+    }
+}
+
+extension SpellingSessionViewModel {
+    struct Snapshot: Codable {
+        var expression: [SpellingQuestion]
+        var reading: [SpellingQuestion]
+        var phase: Phase
+        // A repeat references the original question, including its original ID.
+        var queue: [UUID]
+        var index: Int
+        var feedback: Feedback?
+        var submittedAnswer: String?
+        var hadWrong: Bool
+        var usedHint: Bool
+        var expressionFirst: Set<UUID>
+        var expressionRetry: Set<UUID>
+        var readingFirst: Set<UUID>
+        var readingRetry: Set<UUID>
+        var results: [UUID: WordResult]
+
+        var remaining: Int {
+            switch phase {
+            case .expression: return expression.count - expressionFirst.count - expressionRetry.count
+            case .reading: return reading.count - readingFirst.count - readingRetry.count
+            case .completed: return 0
+            }
+        }
+
+        mutating func skip(_ ids: Set<UUID>) {
+            expression.removeAll { ids.contains($0.wordID) }
+            reading.removeAll { ids.contains($0.wordID) }
+            expressionFirst.subtract(ids)
+            expressionRetry.subtract(ids)
+            readingFirst.subtract(ids)
+            readingRetry.subtract(ids)
+            results = results.filter { !ids.contains($0.key) }
+            guard phase != .completed else { return }
+            if ids.contains(queue[index]) {
+                feedback = nil
+                submittedAnswer = nil
+                hadWrong = false
+                usedHint = false
+            }
+            index = queue.prefix(index).filter { !ids.contains($0) }.count
+            queue.removeAll { ids.contains($0) }
+            if index == queue.count {
+                if phase == .expression && !reading.isEmpty {
+                    phase = .reading
+                    queue = reading.map(\.wordID)
+                    index = 0
+                } else {
+                    phase = .completed
+                }
+            }
+        }
+    }
+
+    var snapshot: Snapshot {
+        Snapshot(
+            expression: expressionQuestions, reading: readingQuestions, phase: phase,
+            queue: questions.map(\.wordID), index: currentIndex, feedback: feedback,
+            submittedAnswer: submittedAnswer, hadWrong: currentAppearanceHadWrong,
+            usedHint: currentAppearanceUsedHint, expressionFirst: expressionFirstPasses,
+            expressionRetry: expressionRetryPasses, readingFirst: readingFirstPasses,
+            readingRetry: readingRetryPasses, results: resultsByWordID
+        )
+    }
+
+    convenience init(restoring saved: Snapshot) {
+        self.init(expressionQuestions: saved.expression, readingQuestions: saved.reading)
+        phase = saved.phase
+        resultsByWordID = saved.results
+        expressionFirstPasses = saved.expressionFirst
+        expressionRetryPasses = saved.expressionRetry
+        readingFirstPasses = saved.readingFirst
+        readingRetryPasses = saved.readingRetry
+        if phase == .completed {
+            finish()
+            return
+        }
+        let originals = phase == .expression ? saved.expression : saved.reading
+        let byWord = Dictionary(grouping: originals, by: \.wordID)
+        questions = saved.queue.compactMap { byWord[$0]?.first }
+        currentIndex = saved.index
+        currentAppearanceHadWrong = saved.hadWrong
+        currentAppearanceUsedHint = saved.usedHint
+        isHintVisible = saved.usedHint
+        feedback = saved.feedback
+        isAnswerLocked = saved.feedback == .correct
+        submittedAnswer = saved.submittedAnswer
+        answer = saved.submittedAnswer ?? ""
     }
 }

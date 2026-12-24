@@ -131,6 +131,7 @@ final class StudySessionViewModel: ObservableObject {
     }
 
     @Published private(set) var flowState: StudyFlowState = .idle
+    private(set) var mode: StudySession.Mode = .mixed
     @Published private(set) var session: StudySession?
     @Published private(set) var currentIndex = 0
     @Published private(set) var isAnswerVisible = false
@@ -141,6 +142,11 @@ final class StudySessionViewModel: ObservableObject {
     @Published private(set) var readingSpellingQuestions: [SpellingQuestion] = []
     @Published private(set) var summary: Summary?
     @Published var errorMessage: String?
+
+    let ownerID = UUID()
+    let coordinator: StudySessionCoordinator?
+    private(set) var spellingModel: SpellingSessionViewModel?
+    private var canAct: Bool { coordinator?.canAct(ownerID) ?? true }
 
     private let queueService: StudyQueueService
     private let scheduler: ReviewScheduler
@@ -158,12 +164,14 @@ final class StudySessionViewModel: ObservableObject {
     private var pendingSpellingSummary: SpellingSessionViewModel.Summary?
 
     init(
+        coordinator: StudySessionCoordinator? = nil,
         queueService: StudyQueueService? = nil,
         scheduler: ReviewScheduler? = nil,
         conjugationEngine: ConjugationEngine? = nil,
         saveRatingChanges: ((ModelContext) throws -> Void)? = nil,
         saveSpellingResults: ((ModelContext) throws -> Void)? = nil
     ) {
+        self.coordinator = coordinator
         self.queueService = queueService ?? StudyQueueService()
         self.scheduler = scheduler ?? DefaultReviewScheduler()
         self.conjugationEngine = conjugationEngine ?? ConjugationEngine()
@@ -200,7 +208,9 @@ final class StudySessionViewModel: ObservableObject {
         guard [.idle, .cancelled, .error, .summary, .emptyQueue].contains(flowState) else { return }
         do {
             resetSessionMemory()
+            self.mode = mode
             flowState = .loadingWords
+            try coordinator?.claim(ownerID, resuming: nil, in: context)
             let wordBook = try resolveWordBook(id: wordBookID, context: context)
             let built = try queueService.buildSession(
                 in: context,
@@ -214,22 +224,35 @@ final class StudySessionViewModel: ObservableObject {
             session = built
             if built.items.isEmpty {
                 flowState = .emptyQueue
+                pause()
             } else {
+                if let coordinator {
+                    let initial = try StudyCheckpoint(
+                        database: coordinator.store.database, book: wordBook, mode: mode, session: built, now: now
+                    )
+                    try coordinator.save(initial, by: ownerID)
+                }
                 flowState = .flashcard
             }
         } catch {
+            if coordinator?.owner == ownerID, coordinator?.writeError != nil {
+                flowState = .flashcard
+                return
+            }
+            pause()
             flowState = .error
             errorMessage = "无法加载今日学习队列：\(error.localizedDescription)"
         }
     }
 
     func showAnswer() {
-        guard currentItem != nil, !isAnswerVisible else { return }
+        guard canAct, currentItem != nil, !isAnswerVisible else { return }
         isAnswerVisible = true
+        recordPoint()
     }
 
     func toggleFavorite(context: ModelContext) {
-        guard let word = currentWord else { return }
+        guard canAct, let word = currentWord else { return }
         word.isFavorite.toggle()
         word.updatedAt = Date()
         do { try context.save() } catch {
@@ -239,7 +262,7 @@ final class StudySessionViewModel: ObservableObject {
     }
 
     func submitRating(_ rating: ReviewRating, context: ModelContext, now: Date = Date()) {
-        guard isAnswerVisible,
+        guard canAct, isAnswerVisible,
               !isSubmittingRating,
               pendingRatingAttempt == nil,
               let item = currentItem,
@@ -257,7 +280,7 @@ final class StudySessionViewModel: ObservableObject {
     }
 
     func retrySavingRating(context: ModelContext) {
-        guard !isSubmittingRating,
+        guard canAct, !isSubmittingRating,
               let pendingRatingAttempt,
               let item = currentItem,
               item.id == pendingRatingAttempt.itemID,
@@ -275,7 +298,8 @@ final class StudySessionViewModel: ObservableObject {
     }
 
     func cancelRatingSaveFailure() {
-        guard pendingRatingAttempt != nil else { return }
+        guard canAct, pendingRatingAttempt != nil else { return }
+        recordPoint(clearPending: true)
         pendingRatingAttempt = nil
         errorMessage = nil
     }
@@ -322,6 +346,7 @@ final class StudySessionViewModel: ObservableObject {
 
             apply(result, to: progress, now: now)
             let log = ReviewLog(
+                id: coordinator?.checkpoint?.pending?.log?.id ?? UUID(),
                 reviewedAt: now,
                 rating: rating,
                 previousState: previousState,
@@ -338,7 +363,9 @@ final class StudySessionViewModel: ObservableObject {
 
             // Progress and its one formal ReviewLog are saved atomically. The
             // session-memory commit below happens only after persistence wins.
-            try saveRatingChanges(context)
+            try saveRating(
+                item: item, progress: progress, log: log, didLapse: result.didLapse, context: context
+            )
             StudyStatisticsService.invalidateCache()
             pendingRatingAttempt = nil
             errorMessage = nil
@@ -358,6 +385,7 @@ final class StudySessionViewModel: ObservableObject {
             if requiresSpelling { spellingWords.append(item.word) }
             if rating == .again { enqueue(item) }
             advance(context: context, now: now)
+            recordPoint(committed: item.id)
         } catch {
             context.rollback()
             pendingRatingAttempt = PendingRatingAttempt(kind: .formal(rating), itemID: item.id, now: now)
@@ -374,21 +402,27 @@ final class StudySessionViewModel: ObservableObject {
     }
 
     func completeSpelling(_ spellingSummary: SpellingSessionViewModel.Summary, context: ModelContext, now: Date = Date()) {
+        guard canAct, summary == nil else { return }
         isSpellingActive = false
         pendingSpellingSummary = spellingSummary
+        if coordinator != nil {
+            recordPoint()
+            guard canAct else { return }
+        }
         persistSpellingSummary(spellingSummary, context: context)
     }
 
     func retrySavingSpelling(context: ModelContext) {
-        guard let pendingSpellingSummary else { return }
+        guard canAct, let pendingSpellingSummary else { return }
         persistSpellingSummary(pendingSpellingSummary, context: context)
     }
 
     func continueAfterSpellingSaveFailure() {
-        guard let pendingSpellingSummary else { return }
+        guard canAct, let pendingSpellingSummary else { return }
         self.pendingSpellingSummary = nil
         errorMessage = nil
         finish(spellingSummary: pendingSpellingSummary)
+        recordPoint()
     }
 
     private func persistSpellingSummary(
@@ -413,15 +447,17 @@ final class StudySessionViewModel: ObservableObject {
                 log.questionDirectionRawValue = result.lastQuestionDirectionRawValue
                 log.readingWrongCount = result.readingWrongCount
                 log.spellingWrongCount = result.spellingWrongCount
-                log.errorTypes = Array(Set(log.errorTypes + result.errorTypes))
+                let initial: [ReviewErrorType] = log.rating == .again ? [.meaning] : []
+                log.errorTypes = Array(Set(initial + result.errorTypes))
             }
         }
         do {
-            try saveSpellingResults(context)
+            try commit { try saveSpellingResults(context) }
             StudyStatisticsService.invalidateCache()
             pendingSpellingSummary = nil
             errorMessage = nil
             finish(spellingSummary: spellingSummary)
+            recordPoint()
         } catch {
             context.rollback()
             flowState = .error
@@ -437,6 +473,7 @@ final class StudySessionViewModel: ObservableObject {
         }
     }
     func cancelSession() {
+        pause()
         resetSessionMemory()
         flowState = .cancelled
     }
@@ -458,7 +495,7 @@ final class StudySessionViewModel: ObservableObject {
                 // Reinforcement Mastered is an explicit user override. It may
                 // suspend progress, but never creates or rewrites a ReviewLog.
                 // Session-memory changes commit only after this save succeeds.
-                try saveRatingChanges(context)
+                try saveRating(item: item, progress: progress, log: nil, didLapse: false, context: context)
                 StudyStatisticsService.invalidateCache()
                 pendingRatingAttempt = nil
                 errorMessage = nil
@@ -505,6 +542,7 @@ final class StudySessionViewModel: ObservableObject {
         }
 
         advance(context: context, now: now)
+        recordPoint(committed: item.id)
     }
 
     private func latestFormalReviewLog(
@@ -550,8 +588,11 @@ final class StudySessionViewModel: ObservableObject {
             if expressionSpellingQuestions.isEmpty && readingSpellingQuestions.isEmpty {
                 finish(spellingSummary: .init(expression: .empty, reading: .empty, resultsByWordID: [:]))
             } else {
-                isSpellingActive = true
-                flowState = expressionSpellingQuestions.isEmpty ? .spellingReading : .spellingExpression
+                connectSpelling(
+                    SpellingSessionViewModel(
+                        expressionQuestions: expressionSpellingQuestions, readingQuestions: readingSpellingQuestions
+                    ), context: context
+                )
             }
         }
     }
@@ -609,6 +650,7 @@ final class StudySessionViewModel: ObservableObject {
         isAnswerVisible = false
         isSubmittingRating = false
         isSpellingActive = false
+        spellingModel = nil
         spellingWords = []
         expressionSpellingQuestions = []
         readingSpellingQuestions = []
@@ -631,5 +673,162 @@ final class StudySessionViewModel: ObservableObject {
             throw WordBookValidationError.notFound
         }
         return book
+    }
+}
+
+// MARK: - Resumable formal study
+
+extension StudySessionViewModel {
+    func pause() {
+        coordinator?.pause(ownerID)
+    }
+
+    func retryCheckpoint(context: ModelContext) {
+        coordinator?.retryWrite(in: context)
+        if canAct, pendingSpellingSummary != nil, errorMessage == nil {
+            retrySavingSpelling(context: context)
+        }
+    }
+
+    private func commit(_ save: () throws -> Void) throws {
+        if let coordinator { try coordinator.commitChanges(save) }
+        else { try save() }
+    }
+
+    private func saveRating(
+        item: StudySession.Item, progress: LearningProgress, log: ReviewLog?, didLapse: Bool,
+        context: ModelContext
+    ) throws {
+        if let coordinator, var point = coordinator.checkpoint {
+            // No suspension between staging changes, persisting the intent and
+            // saving SwiftData. A failed intent rolls the staged changes back.
+            point.pending = StudyCheckpoint.Pending(
+                wordID: item.id, after: .init(progress), log: log.map(StudyCheckpoint.Log.init), didLapse: didLapse
+            )
+            try coordinator.save(point, by: ownerID, preparing: true)
+        }
+        do {
+            try commit { try saveRatingChanges(context) }
+        } catch {
+            // A persistence adapter can report failure after committing. Only
+            // acknowledge that case if a fresh context verifies this exact intent.
+            guard let coordinator, let point = coordinator.checkpoint,
+                  point.pending?.wordID == item.id else { throw error }
+            let saved = try StudyRecovery(point, in: ModelContext(context.container))
+            guard saved.didCommitPending, !saved.conflicts.contains(item.id) else { throw error }
+        }
+    }
+
+    private func recordPoint(
+        from restored: StudyCheckpoint? = nil, committed id: UUID? = nil, clearPending: Bool = false
+    ) {
+        guard let coordinator, coordinator.owner == ownerID,
+              var point = restored ?? coordinator.checkpoint, let session else { return }
+        if clearPending { point.pending = nil }
+        if let id {
+            point.commitPending()
+            point.words[id]?.retries = cardRetryCount(for: id)
+        }
+        point.cards = session.items.map(\.id)
+        point.index = currentIndex
+        point.answerVisible = isAnswerVisible
+        point.spelling = spellingModel?.snapshot
+        point.finished = summary != nil
+        do {
+            try coordinator.save(point, by: ownerID)
+        } catch {
+            // The coordinator retains the exact failed write, blocks input and
+            // exposes a retry, including when the user leaves this window.
+            if coordinator.writeError == nil { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func connectSpelling(_ model: SpellingSessionViewModel, context: ModelContext) {
+        spellingModel = model
+        isSpellingActive = true
+        spellingPhaseChanged(model.phase)
+        model.canAct = { [weak self] in self?.canAct == true && self?.isSpellingActive == true }
+        model.onCheckpoint = { [weak self, weak model] in
+            guard let self, let model, self.canAct else { return }
+            if let summary = model.summary {
+                self.completeSpelling(summary, context: context)
+            } else {
+                self.spellingPhaseChanged(model.phase)
+                self.recordPoint()
+            }
+        }
+    }
+
+    func resume(id: UUID, context: ModelContext, skipping confirmed: Set<UUID> = []) throws {
+        guard let coordinator else { throw StudyCheckpointError.unavailable }
+        try coordinator.claim(ownerID, resuming: id, in: context)
+        do {
+            guard var point = coordinator.checkpoint, !coordinator.missingBook,
+                  coordinator.conflicts == confirmed, confirmed.count < point.words.count
+            else { throw StudyCheckpointError.conflict }
+            let recovery = try StudyRecovery(point, in: context)
+            guard !recovery.missingBook, recovery.conflicts == confirmed else { throw StudyCheckpointError.conflict }
+            resetSessionMemory()
+            mode = point.mode
+            let interrupted = point.pending != nil
+            point.skip(confirmed)
+            if let pending = point.pending, recovery.didCommitPending {
+                point.commitPending()
+                if pending.log?.rating == .again { point.cards.append(pending.wordID) }
+                point.index += 1
+                point.answerVisible = false
+            } else {
+                point.pending = nil
+            }
+
+            let items = try point.cards.map { id -> StudySession.Item in
+                guard let word = recovery.words[id], let saved = point.words[id] else {
+                    throw StudyCheckpointError.conflict
+                }
+                return .init(id: id, word: word, kind: saved.kind, dueAt: saved.originalDue)
+            }
+            session = StudySession(status: .ready, items: items)
+            currentIndex = point.index
+            isAnswerVisible = point.answerVisible
+            for item in items where !submittedWordIDs.contains(item.id) {
+                guard let saved = point.words[item.id], let stamp = saved.log,
+                      let log = recovery.logs[stamp.id], let progress = item.word.progress else { continue }
+                submittedWordIDs.insert(item.id)
+                reviewLogsByWordID[item.id] = log
+                retryCountsByWordID[item.id] = saved.retries
+                reviewedCount += 1
+                if saved.kind == .newWord { newWordCount += 1 }
+                if saved.didLapse { lapseCount += 1 }
+                let eligible = progress.state != .suspended
+                var result = makeOutcome(
+                    item: item, rating: stamp.rating, requiresExpressionSpelling: eligible,
+                    requiresReadingSpelling: eligible && containsKanji(item.word.japanese), progress: progress
+                )
+                result.cardRetryCount = saved.retries
+                outcomesByWordID[item.id] = result
+                if eligible { spellingWords.append(item.word) }
+            }
+
+            if let saved = point.spelling {
+                expressionSpellingQuestions = saved.expression
+                readingSpellingQuestions = saved.reading
+                let model = SpellingSessionViewModel(restoring: saved)
+                connectSpelling(model, context: context)
+                if let summary = model.summary {
+                    isSpellingActive = false
+                    pendingSpellingSummary = summary
+                    flowState = .error
+                    errorMessage = "正式评价已保存。请确认本组拼写结果，重复保存不会重复计分。"
+                }
+            } else if let currentItem {
+                flowState = submittedWordIDs.contains(currentItem.id) ? .flashcardRetry : .flashcard
+            } else {
+                beginSpellingOrFinish(context: context, now: point.updated)
+            }
+            if interrupted || !confirmed.isEmpty { recordPoint(from: point) }
+        } catch {
+            pause()
+            throw error
+        }
     }
 }

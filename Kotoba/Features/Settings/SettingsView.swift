@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.studySessions) private var sessions
     @Environment(\.automaticBackups) private var automaticBackups
     @AppStorage(AppSettings.studyGroupNewWordCountKey) private var studyGroupNewWordCount = AppSettings.defaultStudyGroupNewWordCount
     @AppStorage(AppSettings.reviewGroupWordCountKey) private var reviewGroupWordCount = AppSettings.defaultReviewGroupWordCount
@@ -106,10 +107,11 @@ struct SettingsView: View {
             BackupImportConfirmationSheet(
                 strategy: $viewModel.backupImportStrategy,
                 summary: viewModel.backupImportSummary,
+                hasStudyGroup: sessions?.hasGroup == true,
                 isImporting: viewModel.isImportingBackup,
                 statusText: viewModel.backupImportStatus,
                 onCancel: { viewModel.cancelBackupImport() },
-                onConfirm: { viewModel.confirmBackupImport(context: modelContext, automaticBackups: automaticBackups) }
+                onConfirm: { viewModel.confirmBackupImport(context: modelContext, automaticBackups: automaticBackups, sessions: sessions) }
             )
         }
         .alert("数据未通过恢复检查", isPresented: messageBinding($viewModel.backupExportWarning)) {
@@ -177,6 +179,7 @@ private struct AttributionRow: View {
 private struct BackupImportConfirmationSheet: View {
     @Binding var strategy: KotobaBackupImportStrategy
     let summary: String?
+    let hasStudyGroup: Bool
     let isImporting: Bool
     let statusText: String?
     let onCancel: () -> Void
@@ -191,6 +194,10 @@ private struct BackupImportConfirmationSheet: View {
                     Text("导入会修改词书、学习进度和复习记录，保留本机独有的词。建议先另存当前数据，再选择重复数据的处理方式。")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if hasStudyGroup {
+                        Text("有未完成的学习组。导入后会重新核对进度，已更改的词可能需要跳过。")
+                            .foregroundStyle(.secondary)
+                    }
                     Picker("导入策略", selection: $strategy) {
                         ForEach(KotobaBackupImportStrategy.allCases) { Text($0.title).tag($0) }
                     }

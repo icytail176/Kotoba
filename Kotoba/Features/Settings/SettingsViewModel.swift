@@ -220,7 +220,10 @@ final class SettingsViewModel: ObservableObject {
         isBackupImportConfirmationPresented = false
     }
 
-    func confirmBackupImport(context: ModelContext, automaticBackups: AutomaticBackupCoordinator? = nil) {
+    func confirmBackupImport(
+        context: ModelContext, automaticBackups: AutomaticBackupCoordinator? = nil,
+        sessions: StudySessionCoordinator? = nil
+    ) {
         guard !isImportingBackup, let pendingBackupImportData else {
             return
         }
@@ -239,6 +242,8 @@ final class SettingsViewModel: ObservableObject {
                 try await automaticBackups?.beginRestore()
                 var changed = false
                 defer { automaticBackups?.finishRestore(changed: changed) }
+                try sessions?.beginImport()
+                defer { sessions?.finishImport(changed: changed, context: context) }
                 let result = try await importer.importBackup(from: pendingBackupImportData, strategy: strategy)
                 changed = result.insertedWordBookCount + result.insertedWordCount + result.insertedProgressCount
                     + result.insertedReviewLogCount + result.updatedCount > 0

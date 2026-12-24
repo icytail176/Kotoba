@@ -33,6 +33,7 @@ enum WordbookLayoutPolicy {
 
 struct WordbookView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.studySessions) private var sessions
     @AppStorage(AppSettings.selectedWordBookIDKey) private var selectedWordBookID = ""
     @StateObject private var viewModel = WordbookViewModel()
     @StateObject private var importViewModel = VocabularyImportViewModel()
@@ -153,6 +154,7 @@ struct WordbookView: View {
         }
         .deleteConfirmation(
             word: $viewModel.wordPendingDeletion,
+            inGroup: viewModel.wordPendingDeletion.map { sessions?.checkpoint?.words[$0.id] != nil } ?? false,
             onCancel: {
                 viewModel.cancelDelete()
             },
@@ -162,6 +164,7 @@ struct WordbookView: View {
         )
         .resetProgressConfirmation(
             word: $viewModel.wordPendingProgressReset,
+            inGroup: viewModel.wordPendingProgressReset.map { sessions?.checkpoint?.words[$0.id] != nil } ?? false,
             onCancel: {
                 viewModel.cancelResetProgress()
             },
@@ -471,6 +474,7 @@ struct WordbookView: View {
 private extension View {
     func deleteConfirmation(
         word: Binding<VocabularyWord?>,
+        inGroup: Bool,
         onCancel: @escaping () -> Void,
         onConfirm: @escaping () -> Void
     ) -> some View {
@@ -489,13 +493,14 @@ private extension View {
             Button("删除", role: .destructive, action: onConfirm)
         } message: {
             if let target = word.wrappedValue {
-                Text("将删除“\(target.japanese)（\(target.kana)）”，并同时删除相关学习进度和复习记录。此操作不可撤销。")
+                Text("将删除“\(target.japanese)（\(target.kana)）”，并同时删除相关学习进度和复习记录。此操作不可撤销。\(inGroup ? "此词还在未完成的学习组里。" : "")")
             }
         }
     }
 
     func resetProgressConfirmation(
         word: Binding<VocabularyWord?>,
+        inGroup: Bool,
         onCancel: @escaping () -> Void,
         onConfirm: @escaping () -> Void
     ) -> some View {
@@ -514,7 +519,7 @@ private extension View {
             Button("重置", role: .destructive, action: onConfirm)
         } message: {
             if let target = word.wrappedValue {
-                Text("将清除“\(target.japanese)”的全部学习进度和复习历史，并重新作为未学习单词加入新词队列。收藏状态不会改变。")
+                Text("将清除“\(target.japanese)”的全部学习进度和复习历史，并重新作为未学习单词加入新词队列。收藏状态不会改变。\(inGroup ? "此词还在未完成的学习组里。" : "")")
             }
         }
     }

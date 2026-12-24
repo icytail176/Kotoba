@@ -10,13 +10,16 @@ import SwiftUI
 
 struct TodayStudyView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.studySessions) private var sessions
     @Environment(\.automaticBackups) private var automaticBackups
     @AppStorage(AppSettings.studyGroupNewWordCountKey) private var studyGroupNewWordCount = AppSettings.defaultStudyGroupNewWordCount
     @AppStorage(AppSettings.reviewGroupWordCountKey) private var reviewGroupWordCount = AppSettings.defaultReviewGroupWordCount
     @AppStorage(AppSettings.selectedWordBookIDKey) private var selectedWordBookID = ""
     @StateObject private var viewModel = HomeDashboardViewModel()
-    @State private var activeSessionMode: StudySession.Mode?
-    @State private var isSessionExitConfirmationPresented = false
+    @State private var activeSession: StudySessionViewModel?
+    @State private var studyPrompt: StudyPrompt?
+    @State private var showsStudyPrompt = false
+    @State private var studyError: String?
     @State private var isWordBookPickerPresented = false
     @State private var searchText = ""
     @State private var searchSuggestions: [HomeSearchSuggestion] = []
@@ -32,21 +35,37 @@ struct TodayStudyView: View {
         self.onOpenWordBookManagement = onOpenWordBookManagement
     }
 
-    var body: some View {
+    private var content: some View {
         PageScaffold(title: "今日学习", subtitle: "选择当前词书，开始新词学习或到期复习。") {
             Group {
-                if let activeSessionMode {
-                    studySessionView(for: activeSessionMode)
+                if let activeSession {
+                    studySessionView(for: activeSession)
                 } else {
                     dashboard
                 }
             }
         }
+        .onAppear { sessions?.refresh(in: modelContext) }
+        .onDisappear {
+            activeSession?.pause()
+            activeSession = nil
+            searchTask?.cancel()
+        }
+        .onChange(of: sessions?.owner) {
+            if sessions?.owner == nil, activeSession == nil { reloadDashboard() }
+        }
         .task(id: selectedWordBookID) {
             reloadDashboard()
         }
+        .onChange(of: automaticBackups?.isReady) {
+            // The first dashboard task can run before the bundled books are inserted.
+            if automaticBackups?.isReady == true, activeSession == nil {
+                sessions?.refresh(in: modelContext)
+                reloadDashboard()
+            }
+        }
         .onChange(of: automaticBackups?.restoreVersion) {
-            if activeSessionMode == nil { reloadDashboard() }
+            if activeSession == nil { reloadDashboard() }
         }
         .onChange(of: studyGroupNewWordCount) {
             reloadDashboard()
@@ -120,50 +139,111 @@ struct TodayStudyView: View {
         } message: {
             Text(searchErrorMessage ?? "")
         }
-        .alert("退出当前学习？", isPresented: $isSessionExitConfirmationPresented) {
-            Button("继续学习", role: .cancel) {}
-            Button("退出本组", role: .destructive) {
-                activeSessionMode = nil
-                reloadDashboard()
-            }
-        } message: {
-            Text("退出后会清理当前学习会话的临时输入和拼写错题；已保存的评价记录不会删除。")
-        }
     }
 
-    private func studySessionView(for mode: StudySession.Mode) -> some View {
-        let completedTitle = mode == .newWordsOnly ? "本词书暂无新词" : "当前暂无待复习单词"
-        let completedMessage = mode == .newWordsOnly
-            ? "这个词书中的新词已经全部学完。"
-            : "当前词书没有已经到期的复习词。"
-
-        return StudyView(
-            wordBookID: viewModel.snapshot.wordBookID,
-            mode: mode,
-            completedTitle: completedTitle,
-            completedMessage: completedMessage,
-            studyGroupNewWordCount: AppSettings.clampedStudyGroupNewWordCount(studyGroupNewWordCount),
-            reviewGroupWordCount: AppSettings.clampedReviewGroupWordCount(reviewGroupWordCount),
-            onSessionCompleted: {
-                activeSessionMode = nil
-                reloadDashboard()
-            },
-            onSessionCancelled: {
-                activeSessionMode = nil
-                reloadDashboard()
+    var body: some View {
+        content
+            .alert("无法继续学习", isPresented: Binding<Bool>(
+                get: { studyError != nil }, set: { if !$0 { studyError = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(studyError ?? "")
             }
+            .alert(studyPrompt?.title ?? "", isPresented: $showsStudyPrompt, presenting: studyPrompt) { prompt in
+                Button("取消", role: .cancel) {}
+                if prompt.canResume {
+                    Button(prompt.conflicts.isEmpty ? "继续原组" : "跳过受影响的词并继续") {
+                        resume(prompt)
+                    }
+                }
+                if !prompt.resumeOnly {
+                    Button(prompt.newMode == nil ? "结束本组" : "结束原组并新开", role: .destructive) {
+                        discard(prompt)
+                    }
+                }
+            } message: { prompt in
+                Text(prompt.message)
+            }
+    }
+
+    private func studySessionView(for model: StudySessionViewModel) -> some View {
+        let learning = model.mode == .newWordsOnly
+        return StudyView(
+            viewModel: model,
+            completedTitle: learning ? "本词书暂无新词" : "当前暂无待复习单词",
+            completedMessage: learning ? "这个词书中的新词已经全部学完。" : "当前词书没有已经到期的复习词。",
+            onReturnHome: returnHome
         )
         .toolbar {
             ToolbarItem {
-                Button {
-                    isSessionExitConfirmationPresented = true
-                } label: {
+                Button(action: returnHome) {
                     Label("返回首页", systemImage: "chevron.left")
                 }
+                .help("返回首页，未完成的学习组会暂停")
             }
         }
-        .onExitCommand {
-            isSessionExitConfirmationPresented = true
+        .onExitCommand(perform: returnHome)
+    }
+
+    private func returnHome() {
+        let releasesGroup = sessions?.owner != nil
+        activeSession?.pause()
+        activeSession = nil
+        if !releasesGroup { reloadDashboard() }
+    }
+
+    private func requestStudy(_ mode: StudySession.Mode? = nil, resumeOnly: Bool = false) {
+        guard let sessions else { return }
+        closeSearchFromOutside()
+        sessions.refresh(in: modelContext)
+        if sessions.hasGroup {
+            let prompt = StudyPrompt(
+                sessions: sessions, currentBook: viewModel.snapshot.wordBookID, newMode: mode,
+                resumeOnly: resumeOnly
+            )
+            if resumeOnly, prompt.canResume, prompt.conflicts.isEmpty, !prompt.switchesBook {
+                resume(prompt)
+            } else {
+                studyPrompt = prompt
+                showsStudyPrompt = true
+            }
+        } else if let mode, !sessions.isBlocked {
+            start(mode, sessions: sessions)
+        }
+    }
+
+    private func start(_ mode: StudySession.Mode, sessions: StudySessionCoordinator) {
+        guard let bookID = viewModel.snapshot.wordBookID else { return }
+        let model = StudySessionViewModel(coordinator: sessions)
+        model.loadSession(
+            context: modelContext, wordBookID: bookID, mode: mode,
+            studyGroupNewWordCount: studyGroupNewWordCount, reviewGroupWordCount: reviewGroupWordCount
+        )
+        activeSession = model
+    }
+
+    private func resume(_ prompt: StudyPrompt) {
+        guard let sessions, let id = prompt.id else { return }
+        let model = StudySessionViewModel(coordinator: sessions)
+        do {
+            try model.resume(id: id, context: modelContext, skipping: prompt.conflicts)
+            if let book = prompt.bookID { selectedWordBookID = book.uuidString }
+            activeSession = model
+        } catch {
+            studyError = error.localizedDescription
+        }
+    }
+
+    private func discard(_ prompt: StudyPrompt) {
+        guard let sessions else { return }
+        do {
+            guard prompt.id == sessions.checkpoint?.id, prompt.sequence == sessions.checkpoint?.sequence,
+                  prompt.currentBook == viewModel.snapshot.wordBookID else { throw StudyCheckpointError.changed }
+            try sessions.discard(in: modelContext)
+            if let mode = prompt.newMode { start(mode, sessions: sessions) }
+        } catch {
+            studyError = error.localizedDescription
         }
     }
 
@@ -171,6 +251,16 @@ struct TodayStudyView: View {
     private var dashboard: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                if let sessions {
+                    StudyResumeSection(
+                        sessions: sessions,
+                        allowsShortcut: !isSearchFocused && !showsStudyPrompt && !isWordBookPickerPresented
+                            && selectedSearchWord == nil && studyError == nil && searchErrorMessage == nil
+                            && viewModel.errorMessage == nil,
+                        onResume: { requestStudy(resumeOnly: true) },
+                        onDiscard: { requestStudy() }
+                    )
+                }
                 if viewModel.snapshot.wordBookID == nil {
                     noWordBookState
                 } else {
@@ -184,6 +274,8 @@ struct TodayStudyView: View {
                             closeSearchFromOutside()
                         }
                     entrySection
+                        .disabled(sessions?.owner != nil || sessions?.isImporting == true
+                            || sessions?.writeError != nil || sessions?.readError != nil)
                         .onTapGesture {
                             closeSearchFromOutside()
                         }
@@ -346,6 +438,7 @@ struct TodayStudyView: View {
             .onExitCommand {
                 if isSearchFocused || !searchText.isEmpty {
                     closeSearchSuggestions()
+                    isSearchFocused = false
                 }
             }
             .onMoveCommand { direction in
@@ -401,7 +494,7 @@ struct TodayStudyView: View {
                 return
             }
 
-            activeSessionMode = .newWordsOnly
+            requestStudy(.newWordsOnly)
         } label: {
             Label("学习新词", systemImage: "sparkle.magnifyingglass")
                 .frame(maxWidth: .infinity)
@@ -420,7 +513,7 @@ struct TodayStudyView: View {
                 return
             }
 
-            activeSessionMode = .dueReviewsOnly
+            requestStudy(.dueReviewsOnly)
         } label: {
             Label("复习旧词", systemImage: "clock.arrow.circlepath")
                 .frame(maxWidth: .infinity)

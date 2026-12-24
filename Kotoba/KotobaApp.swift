@@ -62,13 +62,14 @@ enum KotobaWindowSizing {
 }
 
 extension EnvironmentValues {
+    @Entry var studySessions: StudySessionCoordinator? = nil
     @Entry var automaticBackups: AutomaticBackupCoordinator? = nil
 }
 
 private struct KotobaDatabaseRootView: View {
     enum LoadState {
         case loading
-        case ready(ModelContainer, AutomaticBackupCoordinator)
+        case ready(ModelContainer, AutomaticBackupCoordinator, StudySessionCoordinator)
         case failed(String)
     }
 
@@ -80,10 +81,11 @@ private struct KotobaDatabaseRootView: View {
             case .loading:
                 ProgressView("正在打开学习数据库…")
                     .frame(minWidth: 520, minHeight: 320)
-            case .ready(let container, let backups):
+            case .ready(let container, let backups, let sessions):
                 ContentView()
                     .modelContainer(container)
                     .environment(\.automaticBackups, backups)
+                    .environment(\.studySessions, sessions)
             case .failed(let message):
                 databaseErrorView(message: message)
             }
@@ -137,7 +139,9 @@ private struct KotobaDatabaseRootView: View {
                 try KotobaStore.makeDefaultContainer()
             }
             let backups = AutomaticBackupCoordinator(container: container, storeURL: KotobaStore.defaultStoreURL)
-            loadState = .ready(container, backups)
+            let sessions = StudySessionCoordinator(store: StudyCheckpointStore(storeURL: KotobaStore.defaultStoreURL))
+            sessions.observe(container.mainContext)
+            loadState = .ready(container, backups, sessions)
         } catch {
             loadState = .failed(error.localizedDescription)
         }

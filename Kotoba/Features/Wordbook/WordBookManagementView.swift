@@ -31,6 +31,7 @@ enum WordBookManagementLayoutPolicy {
 
 struct WordBookManagementView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.studySessions) private var sessions
     @AppStorage(AppSettings.selectedWordBookIDKey) private var selectedWordBookID = ""
     @StateObject private var viewModel = WordBookManagementViewModel()
     @StateObject private var importViewModel = VocabularyImportViewModel()
@@ -107,12 +108,12 @@ struct WordBookManagementView: View {
                 if let updatedID = viewModel.confirmDelete(context: modelContext) { selectedWordBookID = updatedID }
             }
         } message: {
-            Text("这会同时删除该词书中的所有词条、学习进度和复习记录。此操作不可撤销。")
+            Text("这会同时删除该词书中的所有词条、学习进度和复习记录。此操作不可撤销。\(studyWarning(for: viewModel.wordBookPendingDeletion))")
         }
         .alert("重学此词书？", isPresented: $viewModel.isRelearnInitialConfirmationPresented) {
             Button("取消", role: .cancel) { viewModel.cancelRelearn() }
             Button("继续确认", role: .destructive) { viewModel.continueToFinalRelearnConfirmation() }
-        } message: { Text(relearnConfirmationMessage) }
+        } message: { Text(relearnConfirmationMessage + studyWarning(for: viewModel.wordBookPendingRelearn)) }
         .sheet(isPresented: $viewModel.isRelearnFinalConfirmationPresented) {
             RelearnWordBookConfirmationSheet(
                 wordBookName: viewModel.wordBookPendingRelearn?.name ?? "",
@@ -489,6 +490,11 @@ struct WordBookManagementView: View {
 
     private var successBinding: Binding<Bool> {
         Binding { viewModel.successMessage != nil } set: { if !$0 { viewModel.successMessage = nil } }
+    }
+
+    private func studyWarning(for book: WordBook?) -> String {
+        guard let book, sessions?.checkpoint?.bookID == book.id else { return "" }
+        return "\n这本词书有未完成的学习组。操作后可能无法继续原组。"
     }
 
     private var relearnConfirmationMessage: String {

@@ -8,7 +8,7 @@
 import Foundation
 
 struct StudySession {
-    enum Mode: String, Equatable {
+    enum Mode: String, Equatable, Codable {
         case mixed
         case newWordsOnly
         case dueReviewsOnly
@@ -20,7 +20,7 @@ struct StudySession {
     }
 
     struct Item: Identifiable, Equatable {
-        enum Kind: Equatable {
+        enum Kind: String, Equatable, Codable {
             case dueReview
             case newWord
         }

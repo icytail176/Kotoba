@@ -10,6 +10,7 @@ struct StudyCardView: View {
     let onShowAnswer: () -> Void
     let onToggleFavorite: () -> Void
     let onRate: (ReviewRating) -> Void
+    let onPause: () -> Void
 
     @State private var currentPage = 0
 
@@ -270,6 +271,8 @@ struct StudyCardView: View {
 
     private func handleKeyboardCommand(_ command: StudyCardKeyboardCommand) -> Bool {
         switch command {
+        case .pause:
+            onPause()
         case .showAnswer:
             if !isAnswerVisible {
                 onShowAnswer()
@@ -302,6 +305,7 @@ struct StudyCardView: View {
 }
 
 enum StudyCardKeyboardCommand: Equatable {
+    case pause
     case showAnswer
     case previousPage
     case nextPage
@@ -313,6 +317,7 @@ enum StudyCardKeyboardCommand: Equatable {
         case 19: return .rate(.hard)
         case 20: return .rate(.good)
         case 49: return .showAnswer
+        case 53: return .pause
         case 51, 117: return .rate(.easy)
         case 123: return .previousPage
         case 124: return .nextPage
@@ -323,6 +328,7 @@ enum StudyCardKeyboardCommand: Equatable {
     }
 
     nonisolated static func command(for key: KeyEquivalent, characters: String) -> Self? {
+        if key == .escape { return .pause }
         if key == .delete {
             return .rate(.easy)
         }
@@ -338,6 +344,7 @@ enum StudyCardKeyboardCommand: Equatable {
     nonisolated static func command(for characters: String) -> Self? {
         switch characters {
         case " ": .showAnswer
+        case "\u{1B}": .pause
         case "1": .rate(.again)
         case "2": .rate(.hard)
         case "3": .rate(.good)
@@ -531,7 +538,8 @@ private struct RatingButton: View {
         conjugation: ConjugationEngine().generate(for: word),
         onShowAnswer: {},
         onToggleFavorite: {},
-        onRate: { _ in }
+        onRate: { _ in },
+        onPause: {}
     )
     .frame(width: 760, height: 620)
 }

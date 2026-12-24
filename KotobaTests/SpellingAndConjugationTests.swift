@@ -302,6 +302,7 @@ final class SpellingAndConjugationTests: XCTestCase {
         XCTAssertEqual(StudyCardKeyboardCommand.command(forKeyCode: 18, characters: nil), .rate(.again))
         XCTAssertEqual(StudyCardKeyboardCommand.command(forKeyCode: 19, characters: nil), .rate(.hard))
         XCTAssertEqual(StudyCardKeyboardCommand.command(forKeyCode: 20, characters: nil), .rate(.good))
+        XCTAssertEqual(StudyCardKeyboardCommand.command(forKeyCode: 53, characters: nil), .pause)
         XCTAssertEqual(StudyCardKeyboardCommand.command(forKeyCode: 49, characters: nil), .showAnswer)
         XCTAssertEqual(StudyCardKeyboardCommand.command(forKeyCode: 51, characters: nil), .rate(.easy))
         XCTAssertEqual(StudyCardKeyboardCommand.command(forKeyCode: 117, characters: nil), .rate(.easy))
@@ -368,7 +369,8 @@ final class SpellingAndConjugationTests: XCTestCase {
                     conjugation: nil,
                     onShowAnswer: {},
                     onToggleFavorite: {},
-                    onRate: { _ in }
+                    onRate: { _ in },
+                    onPause: {}
                 )
                 .frame(width: size.width, height: size.height)
             )

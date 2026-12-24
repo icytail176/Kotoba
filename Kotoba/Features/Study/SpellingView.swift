@@ -2,27 +2,9 @@ import AppKit
 import SwiftUI
 
 struct SpellingView: View {
-    @StateObject private var viewModel: SpellingSessionViewModel
+    @ObservedObject var viewModel: SpellingSessionViewModel
     @State private var isInputFocused = false
     @State private var inputHint: String?
-    let onPhaseChanged: (SpellingSessionViewModel.Phase) -> Void
-    let onComplete: (SpellingSessionViewModel.Summary) -> Void
-
-    init(
-        expressionQuestions: [SpellingQuestion],
-        readingQuestions: [SpellingQuestion],
-        onPhaseChanged: @escaping (SpellingSessionViewModel.Phase) -> Void = { _ in },
-        onComplete: @escaping (SpellingSessionViewModel.Summary) -> Void
-    ) {
-        _viewModel = StateObject(
-            wrappedValue: SpellingSessionViewModel(
-                expressionQuestions: expressionQuestions,
-                readingQuestions: readingQuestions
-            )
-        )
-        self.onPhaseChanged = onPhaseChanged
-        self.onComplete = onComplete
-    }
 
     var body: some View {
         Group {
@@ -37,11 +19,6 @@ struct SpellingView: View {
                 viewModel.revealHint()
             }
             .frame(width: 0, height: 0)
-        }
-        .task { onPhaseChanged(viewModel.phase) }
-        .onChange(of: viewModel.phase) { _, phase in onPhaseChanged(phase) }
-        .onChange(of: viewModel.summary) {
-            if let summary = viewModel.summary { onComplete(summary) }
         }
         .onDisappear { isInputFocused = false }
     }
@@ -299,10 +276,9 @@ private struct SpellingHintKeyboardMonitor: NSViewRepresentable {
 #Preview {
     let words = Array(SampleVocabularyWords.makeWords().prefix(3))
     let generator = SpellingQuestionGenerator()
-    SpellingView(
+    SpellingView(viewModel: SpellingSessionViewModel(
         expressionQuestions: generator.generateExpressionQuestions(words: words),
-        readingQuestions: generator.generateReadingQuestions(words: words),
-        onComplete: { _ in }
-    )
-        .frame(width: 760, height: 620)
+        readingQuestions: generator.generateReadingQuestions(words: words)
+    ))
+    .frame(width: 760, height: 620)
 }
