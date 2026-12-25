@@ -209,6 +209,66 @@ final class PerformanceBaselineTests: XCTestCase {
         }
     }
 
+    func testHomeWithFiftyThousandSavedReviews() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent("KotobaHome-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("history.store")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let today = calendar.startOfDay(for: now)
+        let bookID = try autoreleasepool {
+            let container = try KotobaStore.makeContainer(at: url)
+            let context = container.mainContext
+            context.autosaveEnabled = false
+            let book = WordBook(name: "M5")
+            context.insert(book)
+            let words = (0..<4_000).map { index in
+                let word = makeWord(index: index, book: book, now: now)
+                word.progress?.state = .review
+                context.insert(word)
+                return word
+            }
+            for day in 0..<100 {
+                let date = today.addingTimeInterval(-Double(day) * 86_400)
+                for offset in 0..<500 {
+                    let word = words[(day * 500 + offset) % words.count]
+                    context.insert(ReviewLog(
+                        reviewedAt: date.addingTimeInterval(Double(offset)),
+                        rating: offset.isMultiple(of: 10) ? .again : .good,
+                        previousState: .review, nextState: offset.isMultiple(of: 10) ? .relearning : .review,
+                        previousIntervalDays: 2, nextIntervalDays: offset.isMultiple(of: 10) ? 0 : 4,
+                        scheduledDueAt: now, word: word
+                    ))
+                }
+                if day.isMultiple(of: 5) { try context.save() }
+            }
+            try context.save()
+            return book.id
+        }
+
+        var samples: [Double] = []
+        for _ in 0..<5 {
+            let library = try KotobaStore.makeContainer(at: url)
+            let model = HomeDashboardViewModel()
+            let start = ContinuousClock.now
+            await model.load(context: library.mainContext, selectedWordBookID: bookID.uuidString,
+                             now: now, calendar: calendar) { _ in XCTFail("Unexpected book switch") }
+            let entries = try await MistakePracticeService().history(
+                .book(bookID, .lastWeek), in: library, now: now, calendar: calendar
+            )
+            samples.append(milliseconds(start.duration(to: .now)))
+            XCTAssertEqual(model.activity, DailyActivity(reviews: 500, forgotten: 50, mistakes: 50, streak: 100))
+            XCTAssertEqual(entries.count, 350)
+            XCTAssertEqual(model.snapshot.totalWordCount, 4_000)
+        }
+        let sorted = samples.sorted()
+        emit("home_complete_4000_words_50000_logs", TimingSummary(
+            median: sorted[2], minimum: sorted[0], maximum: sorted[4], p90: sorted[4]
+        ))
+    }
+
     func testStudyQueueForLargeBookInFreshContext() throws {
         let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let container = try makeInMemoryTestContainer()

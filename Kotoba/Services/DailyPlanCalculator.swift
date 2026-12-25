@@ -100,23 +100,40 @@ private actor DailyActivityStore {
 
     // As on the statistics page, a streak must include today. Stop at the first missing day.
     private func streak(today: Date, now: Date, calendar: Calendar) throws -> Int {
-        var query = FetchDescriptor<ReviewLog>(
-            predicate: #Predicate { $0.reviewedAt <= now },
+        // A busy day may contain hundreds of ratings. Only one saved ID per day is needed.
+        var start = today
+        var end = calendar.dateInterval(of: .day, for: now)?.end ?? .distantFuture
+        var count = 0
+        while count < 180 {
+            try Task.checkCancellation()
+            let lower = start
+            let upper = end
+            var query = FetchDescriptor<ReviewLog>(predicate: #Predicate { log in
+                log.reviewedAt >= lower && log.reviewedAt < upper && log.reviewedAt <= now
+            })
+            query.includePendingChanges = false
+            query.fetchLimit = 1
+            guard try !modelContext.fetchIdentifiers(query).isEmpty else { return count }
+            count += 1
+            end = start
+            start = calendar.startOfDay(for: end.addingTimeInterval(-1))
+        }
+
+        // Bound the number of day queries for multi-year streaks. Stream older dates once.
+        let cutoff = end
+        var history = FetchDescriptor<ReviewLog>(
+            predicate: #Predicate { $0.reviewedAt < cutoff },
             sortBy: [SortDescriptor(\.reviewedAt, order: .reverse)]
         )
-        query.includePendingChanges = false
-        query.propertiesToFetch = [\.reviewedAt]
-        var cursor = today
-        var count = 0
-        for log in try modelContext.fetch(query, batchSize: 256) {
-            guard log.reviewedAt < cursor || count == 0 else { continue }
+        history.includePendingChanges = false
+        history.propertiesToFetch = [\.reviewedAt]
+        for log in try modelContext.fetch(history, batchSize: 256) {
             try Task.checkCancellation()
-            if count > 0 {
-                guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
-                cursor = calendar.startOfDay(for: previous)
-            }
-            guard log.reviewedAt >= cursor else { break }
+            guard log.reviewedAt < end else { continue }
+            guard log.reviewedAt >= start else { break }
             count += 1
+            end = start
+            start = calendar.startOfDay(for: end.addingTimeInterval(-1))
         }
         return count
     }

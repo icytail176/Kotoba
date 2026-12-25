@@ -6,6 +6,15 @@ Kotoba は、中国語話者の JLPT 語彙学習と復習に特化した macOS 
 
 Kotoba は Swift、SwiftUI、SwiftData で開発されたローカルファーストの日本語単語学習アプリです。JLPT N5〜N1 の内蔵単語帳を使い、学習、復習、スペリング練習、進捗確認を一つのアプリで行えます。オンラインアカウントは必要ありません。
 
+## 0.3.0 の主な変更点
+
+このブランチのリリース候補は **0.3.0（Build 5）** です。アプリのアイコンも新しくなりました。
+
+- ホームで学習を再開したり、復習や新出語の学習を始めたりできます。Return でおすすめの操作、R で復習、L で新出語の学習、⌘F で検索ができます。
+- 新出語の目標は単語帳ごとに 1 日 20 語です。設定で変更または無効にできます。目標まで残り 5 語の場合は 5 語だけ出題し、達成後も追加で学べます。
+- カード、再出題、単語のスペリング、仮名の練習は、同じ Mac とデータベースで再開できます。保存できるのは進行中の正式な学習グループ 1 件です。未送信の入力内容は保存されません。単語の編集や復元後は、変更された単語の確認が必要になる場合があります。
+- 今日または直近 7 日間の間違いを、意味、表記、読みごとに練習できます。この練習では復習予定や正式な学習記録は変わりません。
+
 ## 主な機能
 
 ### JLPT N5〜N1 単語帳
@@ -88,6 +97,8 @@ UTF-8 CSV の事前検証、プレビュー、行単位のエラー表示、重�
 
 JSON Backup V3 で、単語帳、単語、学習進捗、復習記録をバックアップおよび復元できます。インポート前の検証、重複データの処理方法の選択、失敗時のロールバックに対応しています。
 
+自動バックアップは初期設定で有効です。保存済みの変更があると、この Mac に 1 日 1 件、直近 7 日分の成功したバックアップを残します。設定や学習の中断位置、入力途中の内容は含まれません。JSON ファイルは暗号化されていません。別の端末にも保存するには、設定から書き出してください。復元は既存のデータに取り込む方式で、端末にしかない単語は残ります。
+
 ## データとプライバシー
 
 - 学習データは、この Mac 上の SwiftData ストアに保存されます。
@@ -100,6 +111,8 @@ JSON Backup V3 で、単語帳、単語、学習進捗、復習記録をバッ�
 - macOS 26.5 以降
 
 ## ダウンロード
+
+ローカルの 0.3.0 候補版のファイル名は `Kotoba-0.3.0-Build5-macOS-local-signed.zip` です。以下の説明は公開済みの 0.2.1 用です。
 
 [GitHub Releases](https://github.com/icytail176/Kotoba/releases) から `Kotoba-0.2.1-macOS-local-signed.zip` をダウンロードしてください。GitHub が自動生成する Source code アーカイブには、実行可能なアプリは含まれていません。
 
@@ -173,6 +186,15 @@ Kotoba is a native macOS app for Chinese-speaking learners studying and reviewin
 ## Overview
 
 Kotoba is a local-first Japanese vocabulary app built with Swift, SwiftUI, and SwiftData. It brings together study, review, spelling practice, and progress tracking for its built-in JLPT N5–N1 wordbooks. No online account is required.
+
+## What’s new in 0.3.0
+
+This branch contains the **0.3.0 release candidate (Build 5)** with a new app icon.
+
+- Home prioritizes your unfinished group, due reviews and new words. Press Return for the suggested action, R for review, L for new words or ⌘F to search.
+- The daily goal defaults to 20 new words per book. Adjust it or turn it off in Settings. If only five words remain in today’s plan, the next group contains five. You can choose to study more after reaching the goal.
+- Resume one formal group on the same Mac and database, including card retries and both spelling rounds. Unsubmitted text is discarded. Editing words or restoring a backup may require reviewing changes before continuing.
+- Practice missed meanings, spellings and readings from today or the last seven days. Practice leaves formal ratings, daily totals and review dates unchanged.
 
 ## Features
 
@@ -256,6 +278,8 @@ UTF-8 CSV import includes preflight validation, a preview, row-level error repor
 
 JSON Backup V3 can back up and restore wordbooks, vocabulary, learning progress, and review records. Imports support validation, duplicate-handling strategies, and rollback on failure.
 
+Automatic backup is on by default. After saved changes, Kotoba keeps the latest successful local copy for each of up to seven distinct backup dates. Settings, session checkpoints and draft answers stay outside the backup. The JSON files are unencrypted. Use Settings to export a separate copy to trusted storage. Restoring imports records into the current library and keeps words found only on this Mac.
+
 ## Data & Privacy
 
 - Learning data is stored in a SwiftData store on your Mac.
@@ -268,6 +292,8 @@ JSON Backup V3 can back up and restore wordbooks, vocabulary, learning progress,
 - macOS 26.5 or later
 
 ## Download
+
+The local candidate package is `Kotoba-0.3.0-Build5-macOS-local-signed.zip`. The download instructions below apply to the published 0.2.1 build.
 
 Download `Kotoba-0.2.1-macOS-local-signed.zip` from [GitHub Releases](https://github.com/icytail176/Kotoba/releases). GitHub's automatically generated Source code archives do not contain the runnable app.
 

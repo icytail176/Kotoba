@@ -128,6 +128,27 @@ final class DailyPlanTests: XCTestCase {
         XCTAssertEqual(result, .init(learned: 1, reviews: 2, forgotten: 2, mistakes: 1, streak: 2))
     }
 
+    func testLongStreakCountsDistinctLocalDaysAndStopsAtFirstGap() async throws {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let container = try makeInMemoryTestContainer()
+        let context = container.mainContext
+        let book = WordBook(name: "长记录")
+        context.insert(book)
+        let item = word("朝", in: book, context: context)
+        let today = local.startOfDay(for: now)
+        for day in 0...185 where day != 184 {
+            let date = try XCTUnwrap(local.date(byAdding: .day, value: -day, to: today))
+            log(item, at: date, previous: .review, in: context)
+            if day == 180 {
+                for _ in 0..<260 { log(item, at: date, previous: .review, in: context) }
+            }
+        }
+        try context.save()
+        let result = try await DailyActivityService().load(in: container, bookID: book.id, now: now, calendar: local)
+        XCTAssertEqual(result.streak, 184)
+    }
+
     func testStreakAcrossBatchesMatchesStatisticsAndStopsOnMissingToday() async throws {
         let container = try makeInMemoryTestContainer()
         let context = container.mainContext

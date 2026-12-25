@@ -114,35 +114,45 @@ final class AutomaticBackupTests: XCTestCase {
         await backups.start(observing: f.context)
         XCTAssertFalse(backups.isPending)
         let book = try XCTUnwrap(f.context.fetch(FetchDescriptor<WordBook>()).first)
-        let session = StudySessionViewModel()
+        let sessions = StudySessionCoordinator(store: StudyCheckpointStore(storeURL: f.url))
+        sessions.observe(f.context)
+        let session = StudySessionViewModel(coordinator: sessions)
         session.loadSession(context: f.context, wordBookID: book.id, now: f.date)
-        session.showAnswer()
 
         let first = Task { await backups.backUpNow() }
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
         while !backups.isSaving && ContinuousClock.now < deadline { await Task.yield() }
         // Give the worker time to begin reading the separate disk context.
         try await Task.sleep(for: .milliseconds(20))
-        let start = ContinuousClock.now
-        session.submitRating(.good, context: f.context, now: f.date)
-        let elapsed = start.duration(to: .now)
-        XCTAssertEqual(session.completedGroupWordCount, 1)
+        var times: [Duration] = []
+        for index in 1...5 {
+            session.showAnswer()
+            XCTAssertTrue(backups.isSaving)
+            let start = ContinuousClock.now
+            session.submitRating(.good, context: f.context, now: f.date)
+            times.append(start.duration(to: .now))
+            XCTAssertEqual(session.completedGroupWordCount, index)
+            await Task.yield()
+        }
+        times.sort()
+        session.pause()
         await first.value
         XCTAssertTrue(backups.isPending)
         XCTAssertNotNil(backups.scheduledAt)
         let retry = ContinuousClock.now
         await backups.backUpNow()
-        print("M1 disk backup 10609 words: \(retry.duration(to: .now)), rating during backup: \(elapsed)")
+        print("M5 backup 10609 words \(retry.duration(to: .now)), rating median \(times[2]), max \(times[4])")
         XCTAssertNil(backups.lastError)
         XCTAssertFalse(backups.isPending)
         let entry = try XCTUnwrap(backups.entries.first)
         XCTAssertEqual(entry.wordCount, 10_609)
         XCTAssertEqual(entry.bookCount, 5)
-        XCTAssertEqual(entry.logCount, 1)
+        XCTAssertEqual(entry.logCount, 5)
         let bytes = try await backups.data(for: entry)
         let restored = try KotobaBackupService().decodeBackup(from: bytes)
         XCTAssertEqual(restored.learningProgress.count, 10_609)
-        XCTAssertEqual(restored.reviewLogs.first?.rating, .good)
+        XCTAssertEqual(Set(restored.reviewLogs.map(\.id)).count, 5)
+        XCTAssertTrue(restored.reviewLogs.allSatisfy { $0.rating == .good })
     }
 
     func testRestoreToEmptyStoreContainsOnlyCommittedStateAndLinkedHistory() async throws {
