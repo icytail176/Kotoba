@@ -8,7 +8,7 @@ Kotoba は Swift、SwiftUI、SwiftData で開発されたローカルファー�
 
 ## 0.3.0 の主な変更点
 
-このブランチのリリース候補は **0.3.0（Build 5）** です。アプリのアイコンも新しくなりました。
+**0.3.0（Build 5）** では、ホーム画面とアプリのアイコンを一新しました。
 
 - ホームで学習を再開したり、復習や新出語の学習を始めたりできます。Return でおすすめの操作、R で復習、L で新出語の学習、⌘F で検索ができます。
 - 新出語の目標は単語帳ごとに 1 日 20 語です。設定で変更または無効にできます。目標まで残り 5 語の場合は 5 語だけ出題し、達成後も追加で学べます。
@@ -112,13 +112,13 @@ JSON Backup V3 で、単語帳、単語、学習進捗、復習記録をバッ�
 
 ## ダウンロード
 
-ローカルの 0.3.0 候補版のファイル名は `Kotoba-0.3.0-Build5-macOS-local-signed.zip` です。以下の説明は公開済みの 0.2.1 用です。
+[Kotoba 0.3.0（Build 5）をダウンロード](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Build5-macOS-local-signed.zip) · macOS 26.5 以降 · Apple シリコン / Intel
 
-[GitHub Releases](https://github.com/icytail176/Kotoba/releases) から `Kotoba-0.2.1-macOS-local-signed.zip` をダウンロードしてください。GitHub が自動生成する Source code アーカイブには、実行可能なアプリは含まれていません。
+[リリースページ](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0) の「Source code」には、実行可能なアプリは含まれていません。
 
 ## インストール
 
-1. Releases から `Kotoba-0.2.1-macOS-local-signed.zip` をダウンロードします。
+1. `Kotoba-0.3.0-Build5-macOS-local-signed.zip` をダウンロードします。既存のアプリを更新する場合は、設定からバックアップを書き出し、Kotoba を終了してください。
 2. ZIP を展開します。
 3. `Kotoba.app` を Applications フォルダへ移動します。
 4. `Kotoba.app` を起動します。
@@ -129,8 +129,7 @@ Gatekeeper を無効にしたり、システム全体のセキュリティ設定
 
 ## 現在のバージョン
 
-- `main` のソースコードは Kotoba 0.2.1 (Build 4) です。
-- GitHub Releases の `v0.2.1` は Build 3 です。
+[Kotoba 0.3.0（Build 5）](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0)
 
 ## 開発情報
 
@@ -189,7 +188,7 @@ Kotoba is a local-first Japanese vocabulary app built with Swift, SwiftUI, and S
 
 ## What’s new in 0.3.0
 
-This branch contains the **0.3.0 release candidate (Build 5)** with a new app icon.
+**0.3.0 (Build 5)** introduces a redesigned Home screen and a new app icon.
 
 - Home prioritizes your unfinished group, due reviews and new words. Press Return for the suggested action, R for review, L for new words or ⌘F to search.
 - The daily goal defaults to 20 new words per book. Adjust it or turn it off in Settings. If only five words remain in today’s plan, the next group contains five. You can choose to study more after reaching the goal.
@@ -293,13 +292,13 @@ Automatic backup is on by default. After saved changes, Kotoba keeps the latest 
 
 ## Download
 
-The local candidate package is `Kotoba-0.3.0-Build5-macOS-local-signed.zip`. The download instructions below apply to the published 0.2.1 build.
+[Download Kotoba 0.3.0 (Build 5)](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Build5-macOS-local-signed.zip) · macOS 26.5 or later · Apple silicon and Intel
 
-Download `Kotoba-0.2.1-macOS-local-signed.zip` from [GitHub Releases](https://github.com/icytail176/Kotoba/releases). GitHub's automatically generated Source code archives do not contain the runnable app.
+The source code archives on the [release page](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0) do not contain the runnable app.
 
 ## Installation
 
-1. Download `Kotoba-0.2.1-macOS-local-signed.zip` from Releases.
+1. Download `Kotoba-0.3.0-Build5-macOS-local-signed.zip`. If upgrading, export a backup from Settings and quit Kotoba first.
 2. Extract the ZIP archive.
 3. Move `Kotoba.app` to the Applications folder.
 4. Launch `Kotoba.app`.
@@ -310,8 +309,7 @@ You do not need to disable Gatekeeper or change system-wide security settings.
 
 ## Current Version
 
-- The `main` branch builds Kotoba 0.2.1 (Build 4).
-- The `v0.2.1` download on GitHub Releases is Build 3.
+[Kotoba 0.3.0 (Build 5)](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0)
 
 ## Development
 
