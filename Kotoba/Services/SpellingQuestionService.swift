@@ -7,7 +7,7 @@
 
 import Foundation
 
-enum SpellingQuestionDirection: String, Codable, CaseIterable, Identifiable {
+nonisolated enum SpellingQuestionDirection: String, Codable, CaseIterable, Identifiable, Sendable {
     case meaningToExpression
     case expressionToReading
 
@@ -23,7 +23,7 @@ enum SpellingQuestionDirection: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct SpellingQuestion: Identifiable, Equatable, Codable {
+nonisolated struct SpellingQuestion: Identifiable, Equatable, Codable, Sendable {
     let id: UUID
     let wordID: UUID
     let direction: SpellingQuestionDirection
@@ -164,30 +164,29 @@ struct SpellingAnswerNormalizer {
     }
 }
 
-struct SpellingQuestionGenerator {
+nonisolated struct SpellingQuestionGenerator {
     func generateExpressionQuestions(words: [VocabularyWord]) -> [SpellingQuestion] {
-        uniqueWords(words).compactMap { word in
-            makeQuestion(
-                word: word,
-                direction: .meaningToExpression,
-                prompt: word.chineseMeaning,
-                expectedAnswer: word.japanese,
-                referenceText: "根据释义和语境写出词典形"
-            )
-        }.shuffled()
+        uniqueWords(words).compactMap { question(for: $0, direction: .meaningToExpression) }.shuffled()
     }
 
     func generateReadingQuestions(words: [VocabularyWord]) -> [SpellingQuestion] {
-        uniqueWords(words).compactMap { word in
+        uniqueWords(words).compactMap { question(for: $0, direction: .expressionToReading) }.shuffled()
+    }
+
+    func question(for word: VocabularyWord, direction: SpellingQuestionDirection) -> SpellingQuestion? {
+        switch direction {
+        case .meaningToExpression:
+            return makeQuestion(
+                word: word, direction: direction, prompt: word.chineseMeaning,
+                expectedAnswer: word.japanese, referenceText: "根据释义和语境写出词典形"
+            )
+        case .expressionToReading:
             guard containsKanji(word.japanese) else { return nil }
             return makeQuestion(
-                word: word,
-                direction: .expressionToReading,
-                prompt: word.japanese,
-                expectedAnswer: word.kana,
-                referenceText: "看汉字词写假名"
+                word: word, direction: direction, prompt: word.japanese,
+                expectedAnswer: word.kana, referenceText: "看汉字词写假名"
             )
-        }.shuffled()
+        }
     }
 
     private func uniqueWords(_ words: [VocabularyWord]) -> [VocabularyWord] {
@@ -249,7 +248,7 @@ struct SpellingQuestionGenerator {
 /// True when the string contains a Unicode CJK unified or compatibility
 /// ideograph. The supplementary planes are included so this is not limited to
 /// the common BMP `[一-龯]` approximation.
-func containsKanji(_ value: String) -> Bool {
+nonisolated func containsKanji(_ value: String) -> Bool {
     value.unicodeScalars.contains { scalar in
         switch scalar.value {
         case 0x3400...0x4DBF,   // CJK Unified Ideographs Extension A

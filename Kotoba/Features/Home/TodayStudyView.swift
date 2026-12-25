@@ -279,6 +279,11 @@ struct TodayStudyView: View {
                         .onTapGesture {
                             closeSearchFromOutside()
                         }
+                    if let bookID = viewModel.snapshot.wordBookID {
+                        MistakePracticeSection(bookID: bookID, bookName: viewModel.snapshot.wordBookName)
+                            .id(bookID)
+                            .disabled(sessions?.isImporting == true)
+                    }
                     todayStatsSection
                         .onTapGesture {
                             closeSearchFromOutside()

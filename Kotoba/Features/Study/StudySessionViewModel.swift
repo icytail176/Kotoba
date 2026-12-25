@@ -106,6 +106,7 @@ final class StudySessionViewModel: ObservableObject {
         let expressionSpelling: SpellingSessionViewModel.RoundSummary
         let readingSpelling: SpellingSessionViewModel.RoundSummary
         let wordResults: [WordSessionResult]
+        let practiceEntries: [PracticeEntry]
 
         var reviewWordCount: Int { max(0, reviewedCount - newWordCount) }
         var forgottenCount: Int { wordResults.filter { $0.cardRating == .again && !$0.isMastered }.count }
@@ -119,7 +120,8 @@ final class StudySessionViewModel: ObservableObject {
             lapseCount: Int,
             expressionSpelling: SpellingSessionViewModel.RoundSummary = .empty,
             readingSpelling: SpellingSessionViewModel.RoundSummary = .empty,
-            wordResults: [WordSessionResult] = []
+            wordResults: [WordSessionResult] = [],
+            practiceEntries: [PracticeEntry] = []
         ) {
             self.reviewedCount = reviewedCount
             self.newWordCount = newWordCount
@@ -127,6 +129,7 @@ final class StudySessionViewModel: ObservableObject {
             self.expressionSpelling = expressionSpelling
             self.readingSpelling = readingSpelling
             self.wordResults = wordResults
+            self.practiceEntries = practiceEntries
         }
     }
 
@@ -601,13 +604,21 @@ final class StudySessionViewModel: ObservableObject {
         let results = outcomesByWordID.values.sorted {
             $0.expression.localizedStandardCompare($1.expression) == .orderedAscending
         }
+        let logs = Array(reviewLogsByWordID.values)
+        var mistakes: [UUID: (spelling: Int, reading: Int)] = [:]
+        for (wordID, result) in spellingSummary.resultsByWordID {
+            if let log = reviewLogsByWordID[wordID] {
+                mistakes[log.id] = (result.spellingWrongCount, result.readingWrongCount)
+            }
+        }
         summary = Summary(
             reviewedCount: results.count,
             newWordCount: newWordCount,
             lapseCount: lapseCount,
             expressionSpelling: spellingSummary.expression,
             readingSpelling: spellingSummary.reading,
-            wordResults: results
+            wordResults: results,
+            practiceEntries: MistakePracticeService().entries(logs: logs, groupMistakes: mistakes)
         )
         flowState = .summary
     }

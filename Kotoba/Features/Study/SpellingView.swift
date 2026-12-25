@@ -218,7 +218,7 @@ enum SpellingHintShortcutPolicy {
     }
 }
 
-private struct SpellingHintKeyboardMonitor: NSViewRepresentable {
+struct SpellingHintKeyboardMonitor: NSViewRepresentable {
     let phase: SpellingSessionViewModel.Phase
     let onHint: () -> Bool
 

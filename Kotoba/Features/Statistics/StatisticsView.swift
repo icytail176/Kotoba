@@ -231,6 +231,7 @@ private struct RatingDistributionChart: View {
 
 private struct DifficultWordList: View {
     let words: [LapsedWordSummary]
+    @State private var selected: LapsedWordSummary?
 
     var body: some View {
         if words.isEmpty {
@@ -239,25 +240,40 @@ private struct DifficultWordList: View {
         } else {
             VStack(spacing: 0) {
                 ForEach(Array(words.enumerated()), id: \.element.id) { index, word in
-                    HStack(spacing: 12) {
-                        Text("\(index + 1)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(word.expression).fontWeight(.medium)
-                            Text([word.reading, word.meaningChinese].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.caption)
+                    Button { selected = word } label: {
+                        HStack(spacing: 12) {
+                            Text("\(index + 1)")
+                                .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
+                                .frame(width: 22)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(word.expression).fontWeight(.medium)
+                                Text([word.reading, word.meaningChinese].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text("重学 \(word.lapseCount) 次")
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                         }
-                        Spacer()
-                        Text("重学 \(word.lapseCount) 次")
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                        .padding(.vertical, 9)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.vertical, 9)
+                    .buttonStyle(.plain)
+                    .accessibilityHint("查看单词并练习")
                     if index < words.count - 1 { Divider() }
                 }
+            }
+            .sheet(item: $selected) { word in
+                PracticeHistoryView(source: .word(word.id)) { entries in
+                    MistakePracticeSheet(
+                        title: "\(word.expression) · \(word.reading)", entries: entries,
+                        detail: "\(word.meaningChinese)　·　累计重学 \(word.lapseCount) 次"
+                    )
+                }
+                .frame(minWidth: 460, minHeight: 380)
             }
         }
     }

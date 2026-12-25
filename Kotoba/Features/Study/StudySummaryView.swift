@@ -10,6 +10,7 @@ import SwiftUI
 struct StudySummaryView: View {
     let summary: StudySessionViewModel.Summary
     @State private var returnHomeAction: StudyCompletionAction
+    @State private var showsMistakes = false
 
     init(summary: StudySessionViewModel.Summary, onReturnHome: @escaping () -> Void = {}) {
         self.summary = summary
@@ -66,6 +67,10 @@ struct StudySummaryView: View {
 
             Divider()
             HStack {
+                if !summary.practiceEntries.isEmpty {
+                    Button("练习本组错词（\(summary.practiceEntries.count)）") { showsMistakes = true }
+                        .controlSize(.large)
+                }
                 Spacer()
                 Button("返回首页") { returnHomeAction.perform() }
                     .buttonStyle(.borderedProminent)
@@ -76,6 +81,9 @@ struct StudySummaryView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 14)
             .background(.bar)
+        }
+        .sheet(isPresented: $showsMistakes) {
+            MistakePracticeSheet(title: "本组错词", entries: summary.practiceEntries)
         }
     }
 
