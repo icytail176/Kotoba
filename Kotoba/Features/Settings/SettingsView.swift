@@ -6,6 +6,8 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.studySessions) private var sessions
     @Environment(\.automaticBackups) private var automaticBackups
+    @AppStorage(AppSettings.dailyGoalEnabledKey) private var dailyGoalEnabled = true
+    @AppStorage(AppSettings.dailyNewWordGoalKey) private var dailyNewWordGoal = AppSettings.defaultDailyNewWordGoal
     @AppStorage(AppSettings.studyGroupNewWordCountKey) private var studyGroupNewWordCount = AppSettings.defaultStudyGroupNewWordCount
     @AppStorage(AppSettings.reviewGroupWordCountKey) private var reviewGroupWordCount = AppSettings.defaultReviewGroupWordCount
     @StateObject private var viewModel = SettingsViewModel()
@@ -21,6 +23,17 @@ struct SettingsView: View {
                     Stepper(value: reviewGroupWordCountBinding, in: AppSettings.minimumReviewGroupWordCount...AppSettings.maximumReviewGroupWordCount) {
                         LabeledContent("每组复习数量") { Text("\(reviewGroupWordCountBinding.wrappedValue)").monospacedDigit() }
                     }
+                    Toggle("启用每日新词目标", isOn: $dailyGoalEnabled)
+                    if dailyGoalEnabled {
+                        Stepper(value: dailyGoalBinding, in: AppSettings.dailyGoalRange) {
+                            LabeledContent("每日新词目标") {
+                                Text("\(dailyGoalBinding.wrappedValue) 个 / 词书").monospacedDigit()
+                            }
+                        }
+                    }
+                    Text(dailyGoalEnabled ? "各词书单独计数。达到目标后仍可加学。" : "开始学习时可自选本组新词数量。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     LabeledContent("学习顺序") {
                         Text("每组自动随机")
                             .foregroundStyle(.secondary)
@@ -126,6 +139,11 @@ struct SettingsView: View {
         .alert("操作完成", isPresented: messageBinding($viewModel.successMessage)) {
             Button("好") { viewModel.successMessage = nil }
         } message: { Text(viewModel.successMessage ?? "") }
+    }
+
+    private var dailyGoalBinding: Binding<Int> {
+        Binding { AppSettings.clampedDailyGoal(dailyNewWordGoal) }
+            set: { dailyNewWordGoal = AppSettings.clampedDailyGoal($0) }
     }
 
     private var studyGroupNewWordCountBinding: Binding<Int> {

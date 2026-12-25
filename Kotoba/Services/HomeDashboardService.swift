@@ -35,7 +35,8 @@ struct HomeDashboardSnapshot: Equatable {
     let reviewForecast: [ReviewForecastBucket]
     let hasWordBooks: Bool
     let isBuiltInWordBook: Bool
-    let example: HomeExample?
+    var example: HomeExample?
+    var nextStepToday: Date? = nil
 }
 
 @MainActor
@@ -78,7 +79,7 @@ struct HomeDashboardService {
             descriptor.includePendingChanges = true
             descriptor.relationshipKeyPathsForPrefetching = [\.progress]
             let words = try context.fetch(descriptor)
-            let (counts, forecast) = Self.progressSummary(words: words, now: now, calendar: calendar)
+            let (counts, forecast, nextStep) = Self.progressSummary(words: words, now: now, calendar: calendar)
 
             return (
                 HomeDashboardSnapshot(
@@ -93,7 +94,8 @@ struct HomeDashboardService {
                     reviewForecast: forecast,
                     hasWordBooks: true,
                     isBuiltInWordBook: selectedBook.isBuiltIn,
-                    example: randomExample(from: words)
+                    example: randomExample(from: words),
+                    nextStepToday: nextStep
                 ),
                 selectedBook,
                 books
@@ -113,7 +115,7 @@ struct HomeDashboardService {
         words: [VocabularyWord],
         now: Date,
         calendar: Calendar
-    ) -> (counts: WordBookSummaryCounts, forecast: [ReviewForecastBucket]) {
+    ) -> (counts: WordBookSummaryCounts, forecast: [ReviewForecastBucket], nextStep: Date?) {
         let duePolicy = StudyDuePolicy(now: now, calendar: calendar)
         let today = calendar.startOfDay(for: now)
         let days = (0...7).compactMap { offset in
@@ -121,6 +123,7 @@ struct HomeDashboardService {
         }
         var dailyCounts = Array(repeating: 0, count: days.dropLast().count)
         var counts = WordBookSummaryCounts()
+        var nextStep: Date?
 
         for word in words where !word.isArchived {
             guard let progress = word.progress else { continue }
@@ -132,12 +135,15 @@ struct HomeDashboardService {
             guard state == .learning || state == .relearning || state == .review,
                   let offset = dailyCounts.indices.first(where: { dueAt < days[$0 + 1] }) else { continue }
             dailyCounts[offset] += 1
+            if offset == 0, state != .review, dueAt > now {
+                nextStep = min(nextStep ?? dueAt, dueAt)
+            }
         }
 
         let forecast = dailyCounts.indices.map { offset in
             ReviewForecastBucket(dayOffset: offset, day: days[offset], reviewCount: dailyCounts[offset])
         }
-        return (counts, forecast)
+        return (counts, forecast, nextStep)
     }
 
     func randomExample(from words: [VocabularyWord]) -> HomeExample? {

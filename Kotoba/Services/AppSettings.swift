@@ -8,6 +8,15 @@
 import Foundation
 
 enum AppSettings {
+    nonisolated static let dailyGoalEnabledKey = "settings.dailyGoalEnabled"
+    nonisolated static let dailyNewWordGoalKey = "settings.dailyNewWordGoal"
+    nonisolated static let defaultDailyNewWordGoal = 20
+    nonisolated static let dailyGoalRange = 1...999
+
+    nonisolated static func clampedDailyGoal(_ value: Int) -> Int {
+        min(max(value, dailyGoalRange.lowerBound), dailyGoalRange.upperBound)
+    }
+
     nonisolated static let studyGroupNewWordCountKey = "settings.studyGroupNewWordCount"
     nonisolated static let reviewGroupWordCountKey = "settings.reviewGroupWordCount"
     nonisolated static let selectedWordBookIDKey = "settings.selectedWordBookID"

@@ -26,7 +26,11 @@ final class HomeDashboardViewModel: ObservableObject {
         example: nil
     )
     @Published private(set) var wordBooks: [WordBook] = []
-    @Published var errorMessage: String?
+    @Published private(set) var activity: DailyActivity?
+    @Published private(set) var errorMessage: String?
+    private(set) var asOf = Date()
+    private(set) var refreshAt: Date?
+    private var requestID = UUID()
 
     private let dashboardService: HomeDashboardService
     private let wordBookService: WordBookService
@@ -39,38 +43,53 @@ final class HomeDashboardViewModel: ObservableObject {
         self.wordBookService = wordBookService ?? WordBookService()
     }
 
-    var canStartLearning: Bool {
-        snapshot.wordBookID != nil && snapshot.remainingNewWordCount > 0
+    func plan(group: DailyPlanCalculator.GroupState, goal: Int?, newLimit: Int, reviewLimit: Int) -> DailyPlan? {
+        guard let activity, errorMessage == nil else { return nil }
+        return DailyPlanCalculator().calculate(
+            hasBook: snapshot.hasWordBooks, group: group, activity: activity,
+            available: snapshot.remainingNewWordCount, due: snapshot.dueReviewCount,
+            nextStep: snapshot.nextStepToday, goal: goal, newLimit: newLimit, reviewLimit: reviewLimit
+        )
     }
 
-    var canStartReview: Bool {
-        snapshot.wordBookID != nil && snapshot.dueReviewCount > 0
+    func invalidate() {
+        requestID = UUID()
+        refreshAt = nil
+        activity = nil
     }
 
     func load(
-        context: ModelContext,
-        selectedWordBookID: String,
+        context: ModelContext, selectedWordBookID: String,
+        now: Date = Date(), calendar: Calendar = .current,
         updateSelectedWordBookID: (String) -> Void
-    ) {
+    ) async {
+        guard !Task.isCancelled else { return }
+        let request = UUID()
+        requestID = request
+        if selectedWordBookID != snapshot.wordBookID?.uuidString { activity = nil }
+        errorMessage = nil
         do {
-            try PerformanceTrace.measure("Home view model load") {
-                let result = try dashboardService.makeSnapshot(
-                    in: context,
-                    selectedIDString: selectedWordBookID.isEmpty ? nil : selectedWordBookID
+            let result = try dashboardService.makeSnapshot(
+                in: context, selectedIDString: selectedWordBookID, now: now, calendar: calendar
+            )
+            var counts = DailyActivity()
+            if let id = result.snapshot.wordBookID {
+                counts = try await DailyActivityService().load(
+                    in: context.container, bookID: id, now: now, calendar: calendar
                 )
-                wordBooks = result.wordBooks
-                snapshot = result.snapshot
-
-                if let resolvedID = result.resolvedWordBook?.id.uuidString,
-                   resolvedID != selectedWordBookID {
-                    updateSelectedWordBookID(resolvedID)
-                } else if result.resolvedWordBook == nil, !selectedWordBookID.isEmpty {
-                    updateSelectedWordBookID("")
-                }
-
-                errorMessage = nil
             }
+            guard !Task.isCancelled, requestID == request else { return }
+            asOf = now
+            refreshAt = result.snapshot.nextStepToday ?? calendar.dateInterval(of: .day, for: now)?.end
+            wordBooks = result.wordBooks
+            snapshot = result.snapshot
+            activity = counts
+            let resolvedID = result.snapshot.wordBookID?.uuidString ?? ""
+            if resolvedID != selectedWordBookID { updateSelectedWordBookID(resolvedID) }
         } catch {
+            guard !Task.isCancelled, requestID == request else { return }
+            refreshAt = nil
+            activity = nil
             errorMessage = "首页数据加载失败：\(error.localizedDescription)"
         }
     }
@@ -87,20 +106,10 @@ final class HomeDashboardViewModel: ObservableObject {
                     return
                 }
 
-                snapshot = HomeDashboardSnapshot(
-                    wordBookID: snapshot.wordBookID,
-                    wordBookName: snapshot.wordBookName,
-                    wordBookDescription: snapshot.wordBookDescription,
-                    totalWordCount: snapshot.totalWordCount,
-                    remainingNewWordCount: snapshot.remainingNewWordCount,
-                    dueReviewCount: snapshot.dueReviewCount,
-                    reviewingWordCount: snapshot.reviewingWordCount,
-                    masteredWordCount: snapshot.masteredWordCount,
-                    reviewForecast: snapshot.reviewForecast,
-                    hasWordBooks: snapshot.hasWordBooks,
-                    isBuiltInWordBook: snapshot.isBuiltInWordBook,
-                    example: dashboardService.randomExample(from: book.words.filter { !$0.isArchived })
-                )
+                let candidates = book.words.filter { !$0.isArchived }
+                let others = candidates.filter { $0.id != snapshot.example?.wordID }
+                snapshot.example = dashboardService.randomExample(from: others)
+                    ?? dashboardService.randomExample(from: candidates)
                 errorMessage = nil
             }
         } catch {

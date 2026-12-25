@@ -55,12 +55,12 @@ struct MistakePracticeSection: View {
     let bookID: UUID
     let bookName: String
     @State private var period = PracticePeriod.lastWeek
-    @State private var showingList = false
+    @Binding var showingList: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("错词强化", systemImage: "rectangle.stack.badge.play")
+                Label("错词强化", systemImage: "scope")
                     .font(.headline)
                 Spacer()
                 Picker("错词范围", selection: $period) {
@@ -86,7 +86,7 @@ struct MistakePracticeSection: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
-                        Button("查看错词") { showingList = true }
+                        Button("练习 \(entries.count) 词") { showingList = true }
                     }
                     .sheet(isPresented: $showingList) {
                         MistakePracticeSheet(title: "\(bookName) · \(period.title)错过的词", entries: entries)

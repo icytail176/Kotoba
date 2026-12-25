@@ -5,13 +5,17 @@
 //  Created by Codex on 2026/6/16.
 //
 
+import Combine
 import SwiftData
 import SwiftUI
 
 struct TodayStudyView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
     @Environment(\.studySessions) private var sessions
     @Environment(\.automaticBackups) private var automaticBackups
+    @AppStorage(AppSettings.dailyGoalEnabledKey) private var dailyGoalEnabled = true
+    @AppStorage(AppSettings.dailyNewWordGoalKey) private var dailyNewWordGoal = AppSettings.defaultDailyNewWordGoal
     @AppStorage(AppSettings.studyGroupNewWordCountKey) private var studyGroupNewWordCount = AppSettings.defaultStudyGroupNewWordCount
     @AppStorage(AppSettings.reviewGroupWordCountKey) private var reviewGroupWordCount = AppSettings.defaultReviewGroupWordCount
     @AppStorage(AppSettings.selectedWordBookIDKey) private var selectedWordBookID = ""
@@ -21,6 +25,12 @@ struct TodayStudyView: View {
     @State private var showsStudyPrompt = false
     @State private var studyError: String?
     @State private var isWordBookPickerPresented = false
+    @State private var refreshID = 0
+    @State private var showingSummary = false
+    @State private var showingCount = false
+    @State private var selectedCount = 1
+    @State private var confirmedChoice: (book: UUID, count: Int)?
+    @State private var showingMistakes = false
     @State private var searchText = ""
     @State private var searchSuggestions: [HomeSearchSuggestion] = []
     @State private var highlightedSuggestionID: UUID?
@@ -36,15 +46,16 @@ struct TodayStudyView: View {
     }
 
     private var content: some View {
-        PageScaffold(title: "今日学习", subtitle: "选择当前词书，开始新词学习或到期复习。") {
-            Group {
-                if let activeSession {
+        VStack(spacing: 0) {
+            if let activeSession {
+                PageScaffold(title: "今日学习", subtitle: "选择当前词书，开始新词学习或到期复习。") {
                     studySessionView(for: activeSession)
-                } else {
-                    dashboard
                 }
+            } else {
+                dashboard
             }
         }
+        .navigationTitle("今日学习")
         .onAppear { sessions?.refresh(in: modelContext) }
         .onDisappear {
             activeSession?.pause()
@@ -52,29 +63,47 @@ struct TodayStudyView: View {
             searchTask?.cancel()
         }
         .onChange(of: sessions?.owner) {
-            if sessions?.owner == nil, activeSession == nil { reloadDashboard() }
-        }
-        .task(id: selectedWordBookID) {
-            reloadDashboard()
+            if sessions?.owner == nil, activeSession == nil {
+                viewModel.invalidate()
+                reloadDashboard()
+            }
         }
         .onChange(of: automaticBackups?.isReady) {
-            // The first dashboard task can run before the bundled books are inserted.
             if automaticBackups?.isReady == true, activeSession == nil {
                 sessions?.refresh(in: modelContext)
                 reloadDashboard()
             }
         }
-        .onChange(of: automaticBackups?.restoreVersion) {
-            if activeSession == nil { reloadDashboard() }
-        }
-        .onChange(of: studyGroupNewWordCount) {
-            reloadDashboard()
-        }
-        .onChange(of: reviewGroupWordCount) {
-            reloadDashboard()
-        }
+        .onChange(of: automaticBackups?.restoreVersion) { reloadDashboard() }
         .onChange(of: selectedWordBookID) {
-            scheduleSearchRefresh()
+            if viewModel.activity == nil || selectedWordBookID != (viewModel.snapshot.wordBookID?.uuidString ?? "") {
+                showingSummary = false
+                showingCount = false
+                showingMistakes = false
+                reloadDashboard()
+            }
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active, activeSession == nil {
+                sessions?.refresh(in: modelContext)
+                reloadDashboard()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave, object: modelContext)) { _ in
+            if sessions?.owner == nil, sessions?.isImporting != true { reloadDashboard() }
+        }
+        .sheet(isPresented: $showingSummary) {
+            if let plan {
+                DailySummarySheet(plan: plan, bookName: viewModel.snapshot.wordBookName)
+            }
+        }
+        .sheet(isPresented: $showingCount, onDismiss: startConfirmedChoice) {
+            if let plan {
+                DailyCountSheet(maximum: max(1, plan.maximumChoice), extra: plan.goal != nil, count: $selectedCount) {
+                    if let id = viewModel.snapshot.wordBookID { confirmedChoice = (id, selectedCount) }
+                    showingCount = false
+                }
+            }
         }
         .sheet(isPresented: $isWordBookPickerPresented) {
             WordBookPickerSheet(
@@ -104,23 +133,6 @@ struct TodayStudyView: View {
                     }
                 )
             }
-        }
-        .alert(
-            "首页加载失败",
-            isPresented: Binding(
-                get: { viewModel.errorMessage != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        viewModel.errorMessage = nil
-                    }
-                }
-            )
-        ) {
-            Button("好") {
-                viewModel.errorMessage = nil
-            }
-        } message: {
-            Text(viewModel.errorMessage ?? "")
         }
         .alert(
             "搜索失败",
@@ -187,20 +199,75 @@ struct TodayStudyView: View {
     }
 
     private func returnHome() {
-        let releasesGroup = sessions?.owner != nil
         activeSession?.pause()
+        viewModel.invalidate()
         activeSession = nil
-        if !releasesGroup { reloadDashboard() }
     }
 
-    private func requestStudy(_ mode: StudySession.Mode? = nil, resumeOnly: Bool = false) {
-        guard let sessions else { return }
+    private var plan: DailyPlan? {
+        viewModel.plan(
+            group: sessions?.homeGroupState ?? .none,
+            goal: dailyGoalEnabled ? dailyNewWordGoal : nil,
+            newLimit: studyGroupNewWordCount, reviewLimit: reviewGroupWordCount
+        )
+    }
+
+    private var allowsShortcuts: Bool {
+        !isSearchFocused && !showsStudyPrompt && !isWordBookPickerPresented
+            && selectedSearchWord == nil && studyError == nil && searchErrorMessage == nil
+            && !showingSummary && !showingCount && !showingMistakes && activeSession == nil
+    }
+
+    private func performPrimary() {
+        guard let plan, activeSession == nil else { return }
+        closeSearchFromOutside()
+        switch plan.recommendation {
+        case .selectBook: onOpenWordBookManagement()
+        case .checkGroup:
+            guard let sessions else { return }
+            if sessions.writeError != nil { sessions.retryWrite(in: modelContext) }
+            else if sessions.readError != nil { sessions.refresh(in: modelContext) }
+            else {
+                let canContinue = !sessions.missingBook && sessions.conflicts.count < (sessions.checkpoint?.words.count ?? 0)
+                requestStudy(resumeOnly: canContinue)
+            }
+        case .resume: requestStudy(resumeOnly: true)
+        case .review: requestStudy(.dueReviewsOnly)
+        case .learn, .chooseCount: chooseNewWords()
+        case .later, .completed: showingSummary = true
+        case .empty: isWordBookPickerPresented = true
+        }
+    }
+
+    private func chooseNewWords() {
+        guard let plan, plan.available > 0, activeSession == nil else { return }
+        if plan.choosesCount {
+            closeSearchFromOutside()
+            selectedCount = min(plan.maximumChoice, AppSettings.clampedStudyGroupNewWordCount(studyGroupNewWordCount))
+            confirmedChoice = nil
+            showingCount = true
+        } else {
+            requestStudy(.newWordsOnly)
+        }
+    }
+
+    private func startConfirmedChoice() {
+        defer { confirmedChoice = nil }
+        guard let choice = confirmedChoice, choice.book == viewModel.snapshot.wordBookID,
+              plan?.choosesCount == true else { return }
+        requestStudy(.newWordsOnly, chosenCount: choice.count)
+    }
+
+    private func requestStudy(
+        _ mode: StudySession.Mode? = nil, resumeOnly: Bool = false, chosenCount: Int? = nil
+    ) {
+        guard let sessions, activeSession == nil, sessions.owner == nil, !sessions.isImporting else { return }
         closeSearchFromOutside()
         sessions.refresh(in: modelContext)
         if sessions.hasGroup {
             let prompt = StudyPrompt(
                 sessions: sessions, currentBook: viewModel.snapshot.wordBookID, newMode: mode,
-                resumeOnly: resumeOnly
+                resumeOnly: resumeOnly, chosenCount: chosenCount
             )
             if resumeOnly, prompt.canResume, prompt.conflicts.isEmpty, !prompt.switchesBook {
                 resume(prompt)
@@ -209,16 +276,20 @@ struct TodayStudyView: View {
                 showsStudyPrompt = true
             }
         } else if let mode, !sessions.isBlocked {
-            start(mode, sessions: sessions)
+            start(mode, sessions: sessions, chosenCount: chosenCount)
         }
     }
 
-    private func start(_ mode: StudySession.Mode, sessions: StudySessionCoordinator) {
-        guard let bookID = viewModel.snapshot.wordBookID else { return }
+    private func start(_ mode: StudySession.Mode, sessions: StudySessionCoordinator, chosenCount: Int?) {
+        guard let bookID = viewModel.snapshot.wordBookID, selectedWordBookID == bookID.uuidString,
+              let plan else { return }
+        let count = plan.newCount(choice: chosenCount)
+        // StudyQueueService clamps a zero input to one. Never send an exhausted quota.
+        guard mode == .newWordsOnly ? count > 0 : plan.reviewGroup > 0 else { return }
         let model = StudySessionViewModel(coordinator: sessions)
         model.loadSession(
             context: modelContext, wordBookID: bookID, mode: mode,
-            studyGroupNewWordCount: studyGroupNewWordCount, reviewGroupWordCount: reviewGroupWordCount
+            studyGroupNewWordCount: count, reviewGroupWordCount: plan.reviewGroup
         )
         activeSession = model
     }
@@ -241,65 +312,98 @@ struct TodayStudyView: View {
             guard prompt.id == sessions.checkpoint?.id, prompt.sequence == sessions.checkpoint?.sequence,
                   prompt.currentBook == viewModel.snapshot.wordBookID else { throw StudyCheckpointError.changed }
             try sessions.discard(in: modelContext)
-            if let mode = prompt.newMode { start(mode, sessions: sessions) }
+            if let mode = prompt.newMode { start(mode, sessions: sessions, chosenCount: prompt.chosenCount) }
         } catch {
             studyError = error.localizedDescription
         }
     }
 
-    @ViewBuilder
     private var dashboard: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                if let sessions {
-                    StudyResumeSection(
-                        sessions: sessions,
-                        allowsShortcut: !isSearchFocused && !showsStudyPrompt && !isWordBookPickerPresented
-                            && selectedSearchWord == nil && studyError == nil && searchErrorMessage == nil
-                            && viewModel.errorMessage == nil,
-                        onResume: { requestStudy(resumeOnly: true) },
-                        onDiscard: { requestStudy() }
-                    )
-                }
-                if viewModel.snapshot.wordBookID == nil {
-                    noWordBookState
-                } else {
-                    currentWordBookHeader
-                        .onTapGesture {
-                            closeSearchFromOutside()
+        GeometryReader { geometry in
+            let compact = geometry.size.width < 620
+            ScrollView {
+                VStack(alignment: .leading, spacing: compact ? 18 : 24) {
+                    if let error = viewModel.errorMessage {
+                        ContentUnavailableView {
+                            Label("首页加载失败", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(error)
+                        } actions: {
+                            Button("重试", action: reloadDashboard)
                         }
-                    searchSection
-                    randomExampleSection
-                        .onTapGesture {
-                            closeSearchFromOutside()
+                    } else if sessions?.isImporting == true {
+                        ProgressView("正在恢复备份…")
+                    } else if let plan {
+                        if let bookID = viewModel.snapshot.wordBookID {
+                            searchSection(compact: compact)
+                            header(plan, compact: compact)
+                            DailyPlanRows(plan: plan, allowsShortcuts: allowsShortcuts,
+                                          review: { requestStudy(.dueReviewsOnly) }, learn: chooseNewWords)
+                                .disabled(sessions?.owner != nil || sessions?.writeError != nil || sessions?.readError != nil)
+                            MistakePracticeSection(bookID: bookID, bookName: viewModel.snapshot.wordBookName,
+                                                   showingList: $showingMistakes)
+                                .id(bookID)
+                            Divider()
+                            supportingSections(compact: compact)
+                            bookOverview
+                            if viewModel.snapshot.isBuiltInWordBook { builtInAttribution }
+                        } else {
+                            header(plan, compact: compact)
                         }
-                    entrySection
-                        .disabled(sessions?.owner != nil || sessions?.isImporting == true
-                            || sessions?.writeError != nil || sessions?.readError != nil)
-                        .onTapGesture {
-                            closeSearchFromOutside()
-                        }
-                    if let bookID = viewModel.snapshot.wordBookID {
-                        MistakePracticeSection(bookID: bookID, bookName: viewModel.snapshot.wordBookName)
-                            .id(bookID)
-                            .disabled(sessions?.isImporting == true)
-                    }
-                    todayStatsSection
-                        .onTapGesture {
-                            closeSearchFromOutside()
-                        }
-                    reviewForecastSection
-                        .onTapGesture {
-                            closeSearchFromOutside()
-                        }
-                    if viewModel.snapshot.isBuiltInWordBook {
-                        builtInAttribution
+                    } else {
+                        ProgressView("正在加载今日计划…")
                     }
                 }
+                .padding(compact ? 18 : 28)
+                .frame(maxWidth: 1040, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .background { Color.clear.contentShape(Rectangle()).onTapGesture { closeSearchFromOutside() } }
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .textBackgroundColor))
         }
+        .task(id: refreshID) {
+            await viewModel.load(context: modelContext, selectedWordBookID: selectedWordBookID) {
+                selectedWordBookID = $0
+            }
+            if !Task.isCancelled, isSearchFocused { scheduleSearchRefresh() }
+        }
+        .task(id: viewModel.asOf) {
+            guard let deadline = viewModel.refreshAt else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+                try Task.checkCancellation()
+                reloadDashboard()
+            } catch { return }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in reloadDashboard() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in reloadDashboard() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in reloadDashboard() }
+    }
+
+    private func header(_ plan: DailyPlan, compact: Bool) -> some View {
+        DailyPlanHeader(plan: plan, bookID: viewModel.snapshot.wordBookID, date: viewModel.asOf,
+                        compact: compact, allowsShortcuts: allowsShortcuts,
+                        primary: performPrimary, discard: { requestStudy() })
+    }
+
+    private func supportingSections(compact: Bool) -> some View {
+        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+        return layout {
+            randomExampleSection.frame(maxWidth: .infinity, alignment: .leading)
+            reviewForecastSection.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var bookOverview: some View {
+        let book = viewModel.snapshot
+        return HStack {
+            Text("词书概览　\(book.totalWordCount) 词 · 复习中 \(book.reviewingWordCount) · 已熟练 \(book.masteredWordCount)")
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("词书管理", action: onOpenWordBookManagement).buttonStyle(.link)
+        }
+        .font(.callout)
     }
 
     private var builtInAttribution: some View {
@@ -314,60 +418,20 @@ struct TodayStudyView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var noWordBookState: some View {
-        EmptyStateView(
-            systemImage: "books.vertical",
-            title: "还没有词书",
-            message: "请先导入一个 CSV 词书开始学习。"
-        )
-        .overlay(alignment: .bottom) {
-            Button {
-                onOpenWordBookManagement()
-            } label: {
-                Label("导入词书", systemImage: "square.and.arrow.down")
+    private var bookPicker: some View {
+        Button {
+            closeSearchFromOutside()
+            isWordBookPickerPresented = true
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "book.closed").foregroundStyle(.tint)
+                Text(viewModel.snapshot.wordBookName).lineLimit(1).fontWeight(.medium)
+                Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(.secondary)
             }
-            .buttonStyle(.borderedProminent)
-            .accessibilityLabel("导入词书")
-            .padding(.top, 140)
         }
-    }
-
-    private var currentWordBookHeader: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("当前词书")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                Text(viewModel.snapshot.wordBookName)
-                    .font(.title2.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                if !viewModel.snapshot.wordBookDescription.isEmpty {
-                    Text(viewModel.snapshot.wordBookDescription)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-                }
-            }
-
-            Spacer(minLength: 12)
-
-            Button {
-                isWordBookPickerPresented = true
-            } label: {
-                Label("切换词书", systemImage: "arrow.left.arrow.right")
-            }
-            .accessibilityLabel("切换词书")
-
-            Button {
-                onOpenWordBookManagement()
-            } label: {
-                Label("进入词书", systemImage: "book")
-            }
-            .accessibilityLabel("进入词书")
-        }
+        .controlSize(.large)
+        .help("切换词书")
+        .accessibilityLabel("切换词书，当前为\(viewModel.snapshot.wordBookName)")
     }
 
     private var randomExampleSection: some View {
@@ -383,6 +447,8 @@ struct TodayStudyView: View {
                 } label: {
                     Label("换一句", systemImage: "shuffle")
                 }
+                .buttonStyle(.link)
+                .disabled(viewModel.snapshot.example == nil)
                 .accessibilityLabel("换一句")
             }
 
@@ -402,142 +468,94 @@ struct TodayStudyView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(16)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var searchSection: some View {
+    private func searchSection(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-
-                TextField("搜索全部词书中的单词、假名或中文释义……", text: $searchText)
-                    .textFieldStyle(.plain)
-                    .focused($isSearchFocused)
-                    .onSubmit {
-                        openHighlightedSearchSuggestion()
-                    }
-
-                if !searchText.isEmpty {
-                    Button {
-                        clearSearch()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("清空搜索")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(.background, in: RoundedRectangle(cornerRadius: 8))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(.quaternary)
-            }
-            .onChange(of: searchText) {
-                scheduleSearchRefresh()
-            }
-            .onExitCommand {
-                if isSearchFocused || !searchText.isEmpty {
-                    closeSearchSuggestions()
-                    isSearchFocused = false
-                }
-            }
-            .onMoveCommand { direction in
-                moveSearchHighlight(direction)
-            }
-
-            if !searchSuggestions.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(searchSuggestions) { suggestion in
-                        Button {
-                            openSearchSuggestion(suggestion)
-                        } label: {
-                            HomeSearchSuggestionRow(suggestion: suggestion)
-                        }
-                        .buttonStyle(.plain)
-                        .background(
-                            suggestion.id == highlightedSuggestionID
-                                ? Color.accentColor.opacity(0.14)
-                                : Color.clear
-                        )
-
-                        if suggestion.id != searchSuggestions.last?.id {
-                            Divider()
-                        }
-                    }
-                }
-                .background(.background, in: RoundedRectangle(cornerRadius: 8))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(.quaternary)
-                }
-            }
-        }
-    }
-
-    private var entrySection: some View {
-        ViewThatFits(in: .horizontal) {
             HStack(spacing: 14) {
-                learningButton
-                reviewButton
+                bookPicker.frame(maxWidth: compact ? 155 : 260, alignment: .leading)
+                Spacer(minLength: 0)
+                searchField(compact: compact)
+                    .frame(maxWidth: 380)
             }
-
-            VStack(spacing: 12) {
-                learningButton
-                reviewButton
-            }
+            if !searchSuggestions.isEmpty { suggestions }
         }
     }
 
-    private var learningButton: some View {
-        Button {
-            guard viewModel.canStartLearning else {
-                return
+    private func searchField(compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button { isSearchFocused = true } label: {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("搜索全部词书")
+            .keyboardShortcut("f")
 
-            requestStudy(.newWordsOnly)
-        } label: {
-            Label("学习新词", systemImage: "sparkle.magnifyingglass")
-                .frame(maxWidth: .infinity)
+            TextField(compact ? "搜索全部词书" : "搜索单词、假名或中文释义", text: $searchText)
+                .textFieldStyle(.plain)
+                .focused($isSearchFocused)
+                .onSubmit {
+                    openHighlightedSearchSuggestion()
+                }
+
+            if !searchText.isEmpty {
+                Button {
+                    clearSearch()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("清空搜索")
+            } else if !compact && !isSearchFocused {
+                Text("⌘F").font(.caption).foregroundStyle(.secondary)
+            }
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .keyboardShortcutIf(!isSearchFocused, "l", modifiers: [])
-        .disabled(!viewModel.canStartLearning)
-        .help(viewModel.canStartLearning ? "学习当前词书的新词" : "本词书暂无新词")
-        .accessibilityLabel("学习新词")
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.background, in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(.quaternary)
+        }
+        .onChange(of: searchText) {
+            scheduleSearchRefresh()
+        }
+        .onExitCommand {
+            if isSearchFocused || !searchText.isEmpty {
+                closeSearchSuggestions()
+                isSearchFocused = false
+            }
+        }
+        .onMoveCommand { direction in
+            moveSearchHighlight(direction)
+        }
     }
 
-    private var reviewButton: some View {
-        Button {
-            guard viewModel.canStartReview else {
-                return
+    private var suggestions: some View {
+        VStack(spacing: 0) {
+            ForEach(searchSuggestions) { suggestion in
+                Button {
+                    openSearchSuggestion(suggestion)
+                } label: {
+                    HomeSearchSuggestionRow(suggestion: suggestion)
+                }
+                .buttonStyle(.plain)
+                .background(
+                    suggestion.id == highlightedSuggestionID
+                        ? Color.accentColor.opacity(0.14)
+                        : Color.clear
+                )
+
+                if suggestion.id != searchSuggestions.last?.id {
+                    Divider()
+                }
             }
-
-            requestStudy(.dueReviewsOnly)
-        } label: {
-            Label("复习旧词", systemImage: "clock.arrow.circlepath")
-                .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
-        .keyboardShortcutIf(!isSearchFocused, "r", modifiers: [])
-        .disabled(!viewModel.canStartReview)
-        .help(viewModel.canStartReview ? "复习当前词书中已经到期的单词" : "当前暂无待复习单词")
-        .accessibilityLabel("复习旧词")
-    }
-
-    private var todayStatsSection: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
-            HomeMetricView(title: "剩余新词", value: "\(viewModel.snapshot.remainingNewWordCount)")
-            HomeMetricView(title: "当前待复习", value: "\(viewModel.snapshot.dueReviewCount)")
-            HomeMetricView(title: "词书总词数", value: "\(viewModel.snapshot.totalWordCount)")
-            HomeMetricView(title: "复习中", value: "\(viewModel.snapshot.reviewingWordCount)")
-            HomeMetricView(title: "已熟练", value: "\(viewModel.snapshot.masteredWordCount)")
+        .background(.background, in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(.quaternary)
         }
     }
 
@@ -545,7 +563,7 @@ struct TodayStudyView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("未来 7 天复习预测")
                 .font(.headline)
-            Text("逾期项目计入今天；新词、已熟练和已归档词条不计入预测。")
+            Text("今天含逾期词和稍后到期的重学词。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             ReviewForecastChart(buckets: viewModel.snapshot.reviewForecast)
@@ -553,13 +571,8 @@ struct TodayStudyView: View {
     }
 
     private func reloadDashboard() {
-        viewModel.load(
-            context: modelContext,
-            selectedWordBookID: selectedWordBookID
-        ) { resolvedID in
-            selectedWordBookID = resolvedID
-        }
-        scheduleSearchRefresh()
+        guard activeSession == nil else { return }
+        refreshID += 1
     }
 
     private func scheduleSearchRefresh() {
@@ -848,25 +861,6 @@ private struct HighlightedExampleText: View {
     }
 }
 
-private struct HomeMetricView: View {
-    let title: String
-    let value: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
-            Text(value)
-                .font(.title2.monospacedDigit().weight(.semibold))
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
-    }
-}
-
 private struct ReviewForecastChart: View {
     let buckets: [ReviewForecastBucket]
 
@@ -886,7 +880,7 @@ private struct ReviewForecastChart: View {
                         .frame(
                             height: bucket.reviewCount == 0
                                 ? 4
-                                : max(8, CGFloat(bucket.reviewCount) / CGFloat(maximum) * 82)
+                                : max(8, CGFloat(bucket.reviewCount) / CGFloat(maximum) * 68)
                         )
                     Text(label(for: bucket))
                         .font(.caption2)
@@ -897,9 +891,7 @@ private struct ReviewForecastChart: View {
                 .accessibilityLabel("\(label(for: bucket))，预计复习 \(bucket.reviewCount) 个词")
             }
         }
-        .frame(height: 126, alignment: .bottom)
-        .padding(14)
-        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+        .frame(height: 110, alignment: .bottom)
     }
 
     private func label(for bucket: ReviewForecastBucket) -> String {
@@ -946,6 +938,7 @@ private struct WordBookPickerSheet: View {
                                 .foregroundStyle(.tint)
                         }
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
