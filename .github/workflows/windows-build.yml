@@ -134,7 +134,10 @@ jobs:
             ($_.Directory.Name -eq 'nsis' -and $_.Extension -eq '.exe') -or
             ($_.Directory.Name -eq 'msi' -and $_.Extension -eq '.msi')
           })
-          if ($installers.Count -eq 0) { throw "No Windows installer was generated" }
+          if (@($installers | Where-Object Extension -eq '.exe').Count -ne 1 -or
+              @($installers | Where-Object Extension -eq '.msi').Count -ne 1) {
+            throw "Expected one NSIS installer and one MSI installer"
+          }
           foreach ($file in @($executable) + $installers) {
             if ($file.Length -le 0) { throw "Empty output: $($file.FullName)" }
             Write-Output "$($file.FullName) | $($file.Length) bytes"
@@ -151,3 +154,9 @@ jobs:
             windows/src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
           retention-days: 7
+
+      - name: Verify preview install, launch, reinstall and uninstall
+        timeout-minutes: 8
+        env:
+          KOTOBA_CI_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tools/preview-smoke.ps1

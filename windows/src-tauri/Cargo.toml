@@ -1,7 +1,7 @@
 [package]
 name = "kotoba-windows"
-version = "0.1.0"
-description = "Kotoba Windows client foundation"
+version = "0.3.0"
+description = "Kotoba Preview for Windows"
 authors = ["Fumi"]
 edition = "2021"
 

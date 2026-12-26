@@ -54,3 +54,33 @@ test("normalization matches 60 vectors produced by actual Mac AnswerChecker sour
 test("revealed conjugation paging is bounded, blocked while saving/dialog, and resets on next word",async()=>{
  const a=card();a.word.conjugation={conjugationClass:"ichidanVerb",forms:[{formType:"dictionary",surface:"食べる",reading:"たべる",label:"辞书形"},{formType:"polite",surface:"食べます",reading:"たべます",label:"ます形"}]};const h=harness([a,card("b")]);await h.start();h.c.page(1);assert.equal(h.c.cardPage,0);h.c.reveal();h.c.page(1);h.c.page(1);assert.equal(h.c.snapshot().cardPage,1);h.c.showHelp();h.c.page(-1);assert.equal(h.c.cardPage,1);h.c.closeHelp();h.c.page(-1);assert.equal(h.c.cardPage,0);h.c.page(1);await h.c.rateFormal("good");assert.equal(h.c.snapshot().cardPage,0);h.c.reveal();h.c.page(1);assert.equal(h.c.cardPage,0);
 });
+
+test("preview: favorite, Again, retry and both IME answers produce one formal record", async () => {
+    const h = harness();
+    await h.start();
+    await h.c.toggleFavorite();
+    h.c.reveal();
+    await h.c.rateFormal("again");
+    h.c.reveal();
+    await h.c.rateReinforcement("good");
+    const guard = new CompositionGuard();
+    for (const [phase, answer] of [["spellingExpression", "食べる"], ["spellingReading", "たべる"]]) {
+        assert.equal(h.c.phase, phase);
+        const events = [];
+        guard.start();
+        h.c.input(answer);
+        guard.end(fn => events.push(fn));
+        await h.c.spellingEnter(guard.active);
+        assert.equal(h.c.spelling.locked, false);
+        events[0]();
+        await h.c.spellingEnter(guard.active);
+        assert.equal(h.c.spelling.locked, true);
+        await h.c.spellingEnter();
+    }
+    assert.equal(h.c.phase, "summary");
+    assert.equal(h.calls.favorite.length, 1);
+    assert.deepEqual(h.calls.formal.map(r => r.rating), ["again"]);
+    assert.equal(h.c.snapshot().summary.expression.firstAttemptCorrectCount, 1);
+    assert.equal(h.c.snapshot().summary.reading.firstAttemptCorrectCount, 1);
+    assert.equal(h.calls.enrich[0][0].logId, "l-a");
+});

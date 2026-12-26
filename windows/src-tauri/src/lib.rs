@@ -11,17 +11,17 @@ use tauri::Manager;
 
 #[derive(serde::Serialize)]
 struct AppInfo {
-    name: &'static str,
+    name: String,
     platform: &'static str,
-    phase: u8,
+    version: String,
 }
 
 #[tauri::command]
-fn app_info() -> AppInfo {
+fn app_info(app: tauri::AppHandle) -> AppInfo {
     AppInfo {
-        name: "Kotoba",
+        name: app.package_info().name.clone(),
         platform: std::env::consts::OS,
-        phase: 7,
+        version: app.package_info().version.to_string(),
     }
 }
 
@@ -96,7 +96,7 @@ pub fn run() -> tauri::Result<()> {
         .setup(|app| {
             let directory = app.path().app_data_dir()?;
             // Explicit isolated data for development/manual session audits only.
-            // Release builds always use the normal Tauri app-data directory.
+            // Release uses the preview identifier. Debug never shares its database by default.
             #[cfg(debug_assertions)]
             let directory = match std::env::var_os("KOTOBA_TEST_APP_DATA") {
                 Some(path) => {
@@ -106,7 +106,7 @@ pub fn run() -> tauri::Result<()> {
                     }
                     path
                 }
-                None => directory,
+                None => directory.join("development"),
             };
             let mut database = db::Database::open_app_data(&directory)?;
             let manifest = vocabulary::Manifest::embedded()?;

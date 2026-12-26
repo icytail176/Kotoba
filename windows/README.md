@@ -1,6 +1,10 @@
 # Kotoba Windows Client
 
-**W0.5 development build.** The Phase 7 client now preserves changes to built-in words across restarts. Windows desktop and Microsoft IME testing are still pending.
+**Kotoba Preview 0.3.0 · Windows x64** — internal W1 build. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
+
+Use the NSIS setup executable for the per-user trial. MSI is an alternative for installer validation. Install only one of the two. A first installation may need internet access to download WebView2. See [Tauri Windows installer options](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options). The app uses a bundled vocabulary and runs locally. Export a Windows backup before removing the preview.
+
+The hosted Windows smoke test uses a disposable profile, installs to a path containing Chinese characters and spaces, launches the app, checks WebView2 and the preview database, then verifies a synthetic favorite survives reinstall and uninstall. Windows 11 desktop interaction, display scaling and Microsoft IME still require hands-on checks.
 
 The client uses Tauri 2, Svelte 5, TypeScript and Rust. SvelteKit uses the static adapter and Vite.
 

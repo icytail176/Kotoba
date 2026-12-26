@@ -599,3 +599,46 @@ fn native_timezone_provider_smoke_covers_sixty_days_without_mutating_host_timezo
     assert!(context.calendar.day_end_exclusive(now)?.0 > now.0);
     Ok(())
 }
+
+#[test]
+fn preview_japanese_path_reopens_the_favorite_and_only_formal_rating() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("试用 词库").join("ことば");
+    let manifest = crate::vocabulary::Manifest::embedded()?;
+    let mut db = Database::open_app_data(&path)?;
+    db.import_builtin(&manifest, NOW)?;
+    let id = db
+        .search_words("食べる", 50, 0)?
+        .items
+        .into_iter()
+        .find(|w| w.japanese == "食べる" && w.kana == "たべる")
+        .ok_or("N5 word")?
+        .id;
+    assert!(service::favorite(&mut db, id, false, NOW)?);
+    let commit = formal(&mut db, id, ReviewRating::Again)?;
+    service::enrich(
+        &mut db,
+        vec![Enrichment {
+            word_id: id,
+            log_id: commit.log_id,
+            typed_answer: None,
+            expected_answer: None,
+            question_direction_raw_value: None,
+            reading_wrong_count: 0,
+            spelling_wrong_count: 0,
+        }],
+    )?;
+    drop(db);
+    let mut reopened = Database::open_app_data(&path)?;
+    reopened.import_builtin(&manifest, Timestamp(NOW.0 + 1))?;
+    assert!(reopened.fetch_word(id)?.ok_or("favorite")?.is_favorite);
+    let logs = reopened.recent_logs(id, 10)?;
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].id, commit.log_id);
+    assert_eq!(logs[0].rating, ReviewRating::Again);
+    assert_eq!(
+        reopened.fetch_progress(id)?.ok_or("progress")?.due_at,
+        Timestamp(NOW.0 + 600_000_000)
+    );
+    Ok(())
+}

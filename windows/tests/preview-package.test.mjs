@@ -1,0 +1,39 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = name => readFileSync(new URL("../" + name, import.meta.url));
+const config = JSON.parse(read("src-tauri/tauri.conf.json"));
+
+test("preview version, desktop identity and installation channels agree", () => {
+    const npm = JSON.parse(read("package.json"));
+    const lock = JSON.parse(read("package-lock.json"));
+    const cargo = file => read("src-tauri/" + file).toString()
+        .match(/name = "kotoba-windows"\r?\nversion = "([^"]+)"/)?.[1];
+    for (const version of [npm.version, lock.version, lock.packages[""].version,
+        cargo("Cargo.toml"), cargo("Cargo.lock")]) {
+        assert.equal(version, config.version);
+    }
+    assert.equal(config.productName, "Kotoba Preview");
+    assert.equal(config.app.windows[0].title, config.productName);
+    assert.equal(config.identifier, "com.fumi.kotoba.windows.preview");
+    assert.equal(config.bundle.windows.nsis.installMode, "currentUser");
+    assert.equal(config.bundle.windows.wix.upgradeCode, "4AD86B9A-88B3-40DD-A7B9-2F1C75A9E1CB");
+});
+
+test("the window, NSIS installer and uninstaller use the same multi-size Windows icon", () => {
+    const nsis = config.bundle.windows.nsis;
+    assert.equal(nsis.installerIcon, nsis.uninstallerIcon);
+    assert.ok(config.bundle.icon.includes(nsis.installerIcon));
+    const ico = read("src-tauri/" + nsis.installerIcon);
+    assert.equal(ico.readUInt16LE(2), 1);
+    const sizes = new Set();
+    for (let i = 0; i < ico.readUInt16LE(4); i++) {
+        const at = 6 + i * 16;
+        const width = ico[at] || 256;
+        assert.equal(width, ico[at + 1] || 256);
+        assert.ok(ico.readUInt32LE(at + 12) + ico.readUInt32LE(at + 8) <= ico.length);
+        sizes.add(width);
+    }
+    for (const size of [16, 24, 32, 48, 64, 256]) assert.ok(sizes.has(size));
+});

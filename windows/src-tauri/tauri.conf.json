@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Kotoba",
-  "version": "0.1.0",
-  "identifier": "com.fumi.kotoba.windows",
+  "productName": "Kotoba Preview",
+  "version": "0.3.0",
+  "identifier": "com.fumi.kotoba.windows.preview",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Kotoba",
+        "title": "Kotoba Preview",
         "width": 1100,
         "height": 760,
         "resizable": true,
@@ -33,6 +33,25 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "Fumi",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "languages": [
+          "SimpChinese",
+          "English"
+        ]
+      },
+      "wix": {
+        "upgradeCode": "4AD86B9A-88B3-40DD-A7B9-2F1C75A9E1CB"
+      }
+    }
   }
 }
