@@ -2,13 +2,16 @@
 use super::{lock, now, result};
 use crate::{
     db::{self, backup::*, csv::*, models::*},
-    settings::atomic_write,
+    settings::{atomic_write, atomic_write_with},
 };
 use serde::{Deserialize, Serialize};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::{path::Path, sync::Mutex};
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
-const MAX_FILE: u64 = 64 * 1024 * 1024;
+const MAX_CSV: u64 = 64 * 1024 * 1024;
+const MAX_BACKUP: u64 = 256 * 1024 * 1024;
+const BACKUP_TOO_LARGE: &str = "Windows 本地备份超过 256 MiB，操作已停止，原文件已保留。";
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum FileKind {
@@ -52,6 +55,7 @@ pub(crate) struct Preview {
     words: usize,
     progress: usize,
     logs: usize,
+    deleted_builtins: usize,
     quality: Option<db::quality::QualityReport>,
 }
 fn safe_file(path: &Path, extension: &str) -> Result<(), String> {
@@ -64,17 +68,82 @@ fn safe_file(path: &Path, extension: &str) -> Result<(), String> {
     }
     Ok(())
 }
-fn file_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    let metadata = std::fs::metadata(path).map_err(|_| "文件无法读取，请检查权限。".to_string())?;
-    if !metadata.is_file() || metadata.len() > MAX_FILE {
-        return Err("文件必须小于 64 MB。".into());
+fn read_csv(path: &Path) -> Result<String, String> {
+    let file = std::fs::File::open(path).map_err(|_| "CSV 文件无法读取。")?;
+    let meta = file.metadata().map_err(|_| "无法读取 CSV 文件信息。")?;
+    if !meta.is_file() || meta.len() > MAX_CSV {
+        return Err("请选择不超过 64 MiB 的 CSV 文件。".into());
     }
-    let bytes = std::fs::read(path).map_err(|_| "文件无法读取。".to_string())?;
-    if bytes.len() as u64 > MAX_FILE {
-        return Err("文件超过大小限制。".into());
+    let mut buf = Vec::new();
+    file.take(MAX_CSV + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| "CSV 文件无法读取。")?;
+    if buf.len() as u64 > MAX_CSV {
+        return Err("CSV 文件超过 64 MiB。".into());
     }
-    Ok(bytes)
+    String::from_utf8(buf).map_err(|_| "CSV 必须使用 UTF-8 编码。".into())
 }
+
+// Limit the reader itself as well as the initial file size (the file may grow).
+fn read_backup(path: &Path, limit: u64) -> Result<Backup, String> {
+    let file = std::fs::File::open(path).map_err(|_| "备份文件无法读取。")?;
+    let metadata = file.metadata().map_err(|_| "无法读取备份文件信息。")?;
+    if !metadata.is_file() {
+        return Err("请选择本地备份文件。".into());
+    }
+    if metadata.len() > limit {
+        return Err(BACKUP_TOO_LARGE.into());
+    }
+    let mut source = BufReader::new(file).take(limit + 1);
+    let decoded = serde_json::from_reader::<_, Backup>(&mut source);
+    if source.limit() == 0 {
+        return Err(BACKUP_TOO_LARGE.into());
+    }
+    let invalid = "备份校验失败。仅支持 Kotoba Windows 本地格式，无法恢复 Mac V3 文件。";
+    let backup = decoded.map_err(|_| invalid)?;
+    backup.validate().map_err(|_| invalid)?;
+    Ok(backup)
+}
+
+struct BoundedWriter<W> {
+    inner: W,
+    remaining: u64,
+}
+impl<W: Write> Write for BoundedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.len() as u64 > self.remaining {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let written = self.inner.write(buf)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn write_backup(path: &Path, backup: &Backup, limit: u64) -> Result<(), String> {
+    backup
+        .validate()
+        .map_err(|_| "备份校验失败，原文件已保留。")?;
+    atomic_write_with(path, |file| {
+        let mut out = BufWriter::new(BoundedWriter {
+            inner: file,
+            remaining: limit,
+        });
+        serde_json::to_writer(&mut out, backup)?;
+        out.flush()
+    })
+    .map_err(|e| {
+        if e.kind() == io::ErrorKind::FileTooLarge {
+            BACKUP_TOO_LARGE.to_string()
+        } else {
+            "备份保存失败，原文件已保留，请检查磁盘空间与权限。".to_string()
+        }
+    })
+}
+
 #[tauri::command]
 pub(crate) async fn product_pick_import(
     app: tauri::AppHandle,
@@ -103,10 +172,6 @@ pub(crate) async fn product_pick_import(
         .into_path()
         .map_err(|_| "请选择本地文件。".to_string())?;
     safe_file(&path, kind.extension())?;
-    let bytes = tauri::async_runtime::spawn_blocking(move || file_bytes(&path).map(|b| (path, b)))
-        .await
-        .map_err(|_| "文件读取未完成。".to_string())??;
-    let (path, bytes) = bytes;
     let token = Id::new_local();
     let file_name = path
         .file_name()
@@ -118,9 +183,11 @@ pub(crate) async fn product_pick_import(
             if target.book_id.is_some() == target.new_book_name.is_some() {
                 return Err("请选择现有词书或填写新词书名称。".into());
             }
-            let text =
-                String::from_utf8(bytes).map_err(|_| "CSV 必须使用 UTF-8 编码。".to_string())?;
-            let plan = parse(&text);
+            let plan = tauri::async_runtime::spawn_blocking(move || {
+                read_csv(&path).map(|text| parse(&text))
+            })
+            .await
+            .map_err(|_| "CSV 读取未完成。".to_string())??;
             let duplicate_rows = result(
                 lock(&app.state::<Mutex<db::Database>>())?.csv_duplicate_count(&plan, &target),
             )?;
@@ -143,15 +210,17 @@ pub(crate) async fn product_pick_import(
                     words: 0,
                     progress: 0,
                     logs: 0,
+                    deleted_builtins: 0,
                     quality: Some(preview_quality),
                 },
                 Plan::Csv(plan, target, quality),
             )
         }
         FileKind::Backup => {
-            let backup = Backup::parse(&bytes).map_err(|_| {
-                "备份校验失败。仅支持 Kotoba Windows 本地格式；Mac V3 文件不可恢复。".to_string()
-            })?;
+            let backup =
+                tauri::async_runtime::spawn_blocking(move || read_backup(&path, MAX_BACKUP))
+                    .await
+                    .map_err(|_| "备份读取未完成。".to_string())??;
             (
                 Preview {
                     token,
@@ -166,6 +235,7 @@ pub(crate) async fn product_pick_import(
                     words: backup.words.len(),
                     progress: backup.progress.len(),
                     logs: backup.logs.len(),
+                    deleted_builtins: backup.deleted_builtin_ids.len(),
                     quality: None,
                 },
                 Plan::Backup(backup),
@@ -185,49 +255,54 @@ pub(crate) struct FileSummary {
     pub backup: Option<RestoreSummary>,
 }
 #[tauri::command]
-pub(crate) fn product_confirm_import(
+pub(crate) async fn product_confirm_import(
     token: Id,
     confirmed: bool,
     duplicate_policy: Option<DuplicatePolicy>,
     restore_policy: Option<RestorePolicy>,
-    staging: tauri::State<'_, Mutex<Staging>>,
-    database: tauri::State<'_, Mutex<db::Database>>,
+    app: tauri::AppHandle,
 ) -> Result<FileSummary, String> {
     if !confirmed {
         return Err("请先确认导入或恢复。".into());
     }
-    let mut staged = staging
-        .lock()
-        .map_err(|_| "导入服务暂时不可用。".to_string())?;
-    let Some((id, plan)) = &staged.plan else {
-        return Err("预览已失效，请重新选择文件。".into());
-    };
-    if *id != token {
-        return Err("预览已失效，请重新选择文件。".into());
-    }
-    let db = lock(&database)?;
-    let summary = match plan {
-        Plan::Csv(plan, target, _) => FileSummary {
-            csv: Some(result(db.csv_import(
-                plan,
-                target.clone(),
-                duplicate_policy.ok_or("请选择重复单词处理方式。")?,
-                true,
-                now()?,
-            ))?),
-            backup: None,
-        },
-        Plan::Backup(plan) => FileSummary {
-            csv: None,
-            backup: Some(result(db.backup_restore(
-                plan,
-                restore_policy.ok_or("请选择恢复方式。")?,
-                true,
-            ))?),
-        },
-    };
-    staged.plan = None;
-    Ok(summary)
+    tauri::async_runtime::spawn_blocking(move || {
+        let staging = app.state::<Mutex<Staging>>();
+        let database = app.state::<Mutex<db::Database>>();
+        let mut staged = staging
+            .lock()
+            .map_err(|_| "导入服务暂时不可用。".to_string())?;
+        let Some((id, plan)) = &staged.plan else {
+            return Err("预览已失效，请重新选择文件。".into());
+        };
+        if *id != token {
+            return Err("预览已失效，请重新选择文件。".into());
+        }
+        let db = lock(&database)?;
+        let summary = match plan {
+            Plan::Csv(plan, target, _) => FileSummary {
+                csv: Some(result(db.csv_import(
+                    plan,
+                    target.clone(),
+                    duplicate_policy.ok_or("请选择重复单词处理方式。")?,
+                    true,
+                    now()?,
+                ))?),
+                backup: None,
+            },
+            Plan::Backup(plan) => FileSummary {
+                csv: None,
+                backup: Some(result(db.backup_restore(
+                    plan,
+                    restore_policy.ok_or("请选择恢复方式。")?,
+                    true,
+                ))?),
+            },
+        };
+        staged.plan = None;
+        Ok(summary)
+    })
+    .await
+    .map_err(|_| "导入任务意外中断，请重新检查词库。".to_string())?
 }
 #[tauri::command]
 pub(crate) fn product_cancel_import(
@@ -245,17 +320,6 @@ pub(crate) async fn product_export_file(
     kind: FileKind,
     book_id: Option<Id>,
 ) -> Result<Option<String>, String> {
-    let data = {
-        let state = app.state::<Mutex<db::Database>>();
-        let db = lock(&state)?;
-        match kind {
-            FileKind::Csv => {
-                result(db.csv_export(book_id.ok_or("请选择导出词书。")?))?.into_bytes()
-            }
-            FileKind::Backup => serde_json::to_vec_pretty(&result(db.backup_export(now()?))?)
-                .map_err(|_| "备份生成失败。".to_string())?,
-        }
-    };
     let app_copy = app.clone();
     let chosen = tauri::async_runtime::spawn_blocking(move || {
         app_copy
@@ -280,8 +344,22 @@ pub(crate) async fn product_export_file(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        atomic_write(&path, &data)
-            .map_err(|_| "文件保存失败，原文件已保留，请检查权限。".to_string())
+        let state = app.state::<Mutex<db::Database>>();
+        match kind {
+            FileKind::Csv => {
+                let text = result(lock(&state)?.csv_export(book_id.ok_or("请选择导出词书。")?))?;
+                if text.len() as u64 > MAX_CSV {
+                    return Err("CSV 文件超过 64 MiB，原文件已保留。".to_string());
+                }
+                atomic_write(&path, text.as_bytes())
+                    .map_err(|_| "文件保存失败，原文件已保留，请检查权限。".to_string())
+            }
+            FileKind::Backup => {
+                // Drop the database guard before validation, encoding or disk I/O.
+                let backup = result(lock(&state)?.backup_snapshot(now()?))?;
+                write_backup(&path, &backup, MAX_BACKUP)
+            }
+        }
     })
     .await
     .map_err(|_| "文件保存未完成。".to_string())??;
@@ -329,4 +407,99 @@ pub(crate) async fn product_export_quality(
     .await
     .map_err(|_| "文件保存未完成。".to_string())??;
     Ok(Some(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vocabulary::Manifest;
+    use std::fs;
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn backup_limit_is_symmetric_and_atomic() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("本地 备份.json");
+        let data = db::Database::in_memory()?.backup_export(Timestamp(1))?;
+        let size = serde_json::to_vec(&data)?.len() as u64;
+        for cap in [size + 1, size] {
+            write_backup(&file, &data, cap)?;
+            assert_eq!(read_backup(&file, cap)?.exported_at, Timestamp(1));
+        }
+        assert!(read_backup(&file, size - 1).is_err());
+        fs::write(&file, b"previous")?;
+        assert_eq!(
+            write_backup(&file, &data, size - 1).unwrap_err(),
+            BACKUP_TOO_LARGE
+        );
+        assert_eq!(fs::read(&file)?, b"previous");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        let file = fs::File::create(&file)?;
+        file.set_len(MAX_BACKUP + 1)?;
+        drop(file);
+        assert!(read_backup(&dir.path().join("本地 备份.json"), MAX_BACKUP).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn large_legacy_backup_restores_and_reexports() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("legacy.json");
+        let now = Timestamp(1_791_114_000_123_456);
+        let mut source = db::Database::in_memory()?;
+        source.import_builtin(&Manifest::embedded()?, now)?;
+        let mut data = source.backup_snapshot(now)?;
+        drop(source);
+        data.format_version = 1;
+        data.database_schema = 2;
+        for i in 0..120_000 {
+            let date = now.0 - i as i64 * 864_000_000;
+            data.logs.push(ReviewLog {
+                id: Id::new_local(),
+                word_id: data.words[i % data.words.len()].id,
+                reviewed_at: Timestamp(date),
+                rating: ReviewRating::Good,
+                previous_state: LearningState::Review,
+                next_state: LearningState::Review,
+                previous_interval_days: 1,
+                next_interval_days: 2,
+                scheduled_due_at: Timestamp(date + 172_800_000_000),
+                error_types: vec![],
+                typed_answer: None,
+                expected_answer: None,
+                question_direction_raw_value: None,
+                reading_wrong_count: 0,
+                spelling_wrong_count: 0,
+                repeated_wrong_count: 0,
+            });
+        }
+        let first = data.logs[0].clone();
+        let mut out = BufWriter::new(fs::File::create(&file)?);
+        serde_json::to_writer_pretty(&mut out, &data)?;
+        out.flush()?;
+        drop(out);
+        drop(data);
+        let size = fs::metadata(&file)?.len();
+        assert!(size > MAX_CSV);
+        let old = read_backup(&file, MAX_BACKUP)?;
+        let dest = db::Database::in_memory()?;
+        dest.backup_restore(&old, RestorePolicy::Merge, true)?;
+        drop(old);
+        assert_eq!(dest.info()?.table_counts.review_logs, 120_000);
+        assert_eq!(dest.recent_logs(first.word_id, 1)?, vec![first]);
+        write_backup(&file, &dest.backup_snapshot(now)?, MAX_BACKUP)?;
+        drop(dest);
+        let saved = read_backup(&file, MAX_BACKUP)?;
+        assert_eq!(
+            (saved.format_version, saved.words.len(), saved.logs.len()),
+            (2, 10609, 120000)
+        );
+        eprintln!(
+            "Legacy {} bytes, current {} bytes, {} logs",
+            size,
+            fs::metadata(&file)?.len(),
+            saved.logs.len()
+        );
+        Ok(())
+    }
 }

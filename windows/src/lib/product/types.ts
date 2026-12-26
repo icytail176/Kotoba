@@ -160,6 +160,7 @@ export interface Preview {
     words: number;
     progress: number;
     logs: number;
+    deletedBuiltins: number;
     quality: {
         criticalCount: number;
         warningCount: number;

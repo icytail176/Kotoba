@@ -62,6 +62,13 @@ impl SettingsStore {
 /// Same-directory atomic rename; an incomplete write never replaces a saved file.
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
+    atomic_write_with(path, |file| file.write_all(bytes))
+}
+
+pub(crate) fn atomic_write_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::create_dir_all(parent)?;
     let temporary = parent.join(format!(".kotoba-write-{}.tmp", uuid::Uuid::new_v4()));
@@ -70,7 +77,7 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             .create_new(true)
             .write(true)
             .open(&temporary)?;
-        file.write_all(bytes)?;
+        write(&mut file)?;
         file.sync_all()?;
         drop(file);
         #[cfg(target_os = "windows")]

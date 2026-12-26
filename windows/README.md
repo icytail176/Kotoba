@@ -1,12 +1,12 @@
 # Kotoba Windows Client
 
-Status: Phase 6 — Today Study, atomic formal ratings, reinforcement, two-stage spelling and keyboard/IME safety.
+**W0.5 development build.** The Phase 7 client now preserves changes to built-in words across restarts. Windows desktop and Microsoft IME testing are still pending.
 
-Technology: Tauri 2, Svelte 5, TypeScript and Rust. SvelteKit uses the static adapter and Vite. No new dependencies are introduced for Phase 6.
+The client uses Tauri 2, Svelte 5, TypeScript and Rust. SvelteKit uses the static adapter and Vite.
 
 ## Product UI
 
-The Simplified Chinese sidebar contains 今日学习、单词管理、词书、学习统计、五十音图、设置. Today Study, vocabulary browsing, wordbooks and word details are implemented; statistics, kana chart and settings remain explicitly marked for a later phase.
+The Simplified Chinese sidebar contains 今日学习、单词管理、词书、学习统计、五十音图、设置. The client supports flashcards, two spelling rounds, statistics, kana, CSV and local backups.
 
 Browse all 10,609 built-in words or one of five JLPT books, 50 words per page. Search expression, reading or Chinese meaning through SQLite, with a 250 ms debounce and stale-response protection. Clearing search returns to initial browsing. Details show existing lexical content and optional examples, tags and permitted loanword sources. Chinese-origin source metadata remains stored but hidden in the UI, matching the current Mac presentation policy.
 
@@ -43,7 +43,9 @@ Lockfiles retain reproducible dependency resolution. Generated output and local 
 
 ## Data and services
 
-SQLite Schema 2 is initialized through Rust in the Tauri OS app-data directory as `kotoba.sqlite3`. The canonical manifest is embedded at compile time; transactional, idempotent import preserves user state. Schema, seed version, canonical identities and shared resources are unchanged by Phase 4.
+The Rust backend upgrades the local SQLite store to schema 3 in a transaction. Make a backup before using a test build. Earlier clients cannot open an upgraded store. The embedded dictionary is checked by identity on launch. Local edits are compared with the previous dictionary on a content upgrade. Confirmed deletions are tracked separately from missing rows. Older stores cannot distinguish previous deletions from accidental gaps.
+
+Windows backup v2 includes built-in deletion markers. This client also accepts Windows v1 backups. Import and export share a 256 MiB backup limit. CSV files have a separate 64 MiB limit. A merge keeps locally deleted words and can restore edits onto a fresh install. A backup deletion cannot remove local edits, favorites, progress or history. Explicit overwrite can bring back a locally deleted word.
 
 `src/lib/services/vocabulary.ts` centralizes typed IPC. Product-facing `browse_books`, `browse_words`, `browse_search` and `word_detail` use dedicated camelCase DTOs. IDs remain internal references for reads and are not displayed. Bounded list/search queries join book labels directly, with one count and one page query. Missing detail returns `null`; transient errors show safe Chinese messages and retry. Internal `database_info` diagnostics remain available but are absent from the product UI. Phase 3 database read methods and their contracts/tests remain intact.
 
@@ -57,4 +59,4 @@ For mutation audits, development builds accept an explicit absolute `KOTOBA_TEST
 KOTOBA_TEST_APP_DATA=/private/tmp/kotoba-study-audit npm run tauri dev
 ```
 
-Phase 6 does not add statistics, sync, auth, CSV, backup or vocabulary editing/reset. Pitch, romaji, speech and conjugation presentation parity remain pending. Existing macOS source, tests, project files, shared vocabulary and lockfiles are unchanged.
+See the [Phase 7 report](PHASE_7_REPORT.md) for the earlier Windows validation results. This client works offline and does not import Mac backup files.

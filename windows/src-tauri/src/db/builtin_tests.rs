@@ -23,7 +23,7 @@ fn native_file_manifest_import_migrate_counts_reopen_and_idempotency() -> TestRe
     let local;
     {
         let mut db = Database::open(&path)?;
-        assert_eq!(db.info()?.schema_version, 2);
+        assert_eq!(db.info()?.schema_version, 3);
         let start = std::time::Instant::now();
         let result = db.import_builtin(&m, NOW)?;
         eprintln!(
@@ -187,7 +187,7 @@ fn canonical_ids_unique_immutable_and_custom_null_allowed() -> TestResult {
     Ok(())
 }
 #[test]
-fn schema_one_to_two_preserves_all_four_entity_rows() -> TestResult {
+fn schema_one_upgrade_preserves_all_four_entity_rows() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("legacy.sqlite3");
     {
@@ -206,7 +206,7 @@ fn schema_one_to_two_preserves_all_four_entity_rows() -> TestResult {
         c.execute("INSERT INTO review_logs VALUES (?1,?2,1,'again','review','relearning',60,0,99,'meaning',NULL,NULL,NULL,0,0,0)",params![id(4)?,id(2)?])?;
     }
     let db = Database::open(&path)?;
-    assert_eq!(db.info()?.schema_version, 2);
+    assert_eq!(db.info()?.schema_version, 3);
     assert_eq!(
         db.fetch_book(id(1)?)?
             .map(|b| (b.id, b.name, b.canonical_id)),
@@ -223,7 +223,7 @@ fn schema_one_to_two_preserves_all_four_entity_rows() -> TestResult {
     );
     assert_eq!(db.recent_logs(id(2)?, 1)?.len(), 1);
     drop(db);
-    assert_eq!(Database::open(&path)?.info()?.schema_version, 2);
+    assert_eq!(Database::open(&path)?.info()?.schema_version, 3);
     Ok(())
 }
 #[test]

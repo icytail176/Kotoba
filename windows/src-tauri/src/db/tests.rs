@@ -121,7 +121,7 @@ fn file_backed_migration_crud_reopen_is_idempotent() -> TestResult {
     }
     {
         let db = Database::open(&path)?;
-        assert_eq!(db.info()?.schema_version, 2);
+        assert_eq!(db.info()?.schema_version, 3);
         assert_eq!(db.fetch_book(b.id)?, Some(b));
         assert_eq!(db.fetch_word(w.id)?, Some(w.clone()));
         assert_eq!(db.fetch_progress(w.id)?, Some(p));
@@ -420,11 +420,11 @@ fn future_schema_rejected_without_reset() -> TestResult {
     let path = directory.path().join("future.sqlite3");
     let db = Database::open(&path)?;
     db.upsert_book(&book()?)?;
-    db.connection.pragma_update(None, "user_version", 3)?;
+    db.connection.pragma_update(None, "user_version", 4)?;
     drop(db);
     assert!(matches!(
         Database::open(&path),
-        Err(DatabaseError::UnsupportedSchema(3))
+        Err(DatabaseError::UnsupportedSchema(4))
     ));
     let c = Connection::open(&path)?;
     assert_eq!(
@@ -434,7 +434,7 @@ fn future_schema_rejected_without_reset() -> TestResult {
     );
     assert_eq!(
         c.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))?,
-        3
+        4
     );
     Ok(())
 }

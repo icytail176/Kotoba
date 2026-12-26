@@ -117,6 +117,8 @@ pub fn parse(text: &str) -> CsvPlan {
         rows: vec![],
         errors: vec![error],
     };
+    // Strip only the file signature, before the first quoted field is tokenized.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut records = match records(text) {
         Ok(r) => r,
         Err(e) => return fail(e),
@@ -124,10 +126,7 @@ pub fn parse(text: &str) -> CsvPlan {
     if records.is_empty() {
         return fail(err(1, "CSV 文件为空。"));
     }
-    let (line, mut header) = records.remove(0);
-    if let Some(first) = header.first_mut() {
-        *first = first.trim_start_matches('\u{feff}').into();
-    }
+    let (line, header) = records.remove(0);
     let header: Vec<_> = header.iter().map(|s| trim(s)).collect();
     let mut names = HashSet::new();
     if header.iter().any(|h| !names.insert(*h)) {

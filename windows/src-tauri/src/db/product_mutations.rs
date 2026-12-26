@@ -122,6 +122,11 @@ impl Database {
             return Err(DatabaseError::InvalidData("confirmation required"));
         }
         self.product_transaction(|db| {
+            db.connection.execute(
+                "INSERT INTO deleted_builtins(canonical_id)
+                 SELECT canonical_id FROM vocabulary_words WHERE id=?1 AND canonical_id IS NOT NULL",
+                [id],
+            )?;
             db.connection
                 .execute("DELETE FROM vocabulary_words WHERE id=?1", [id])?;
             Ok(())

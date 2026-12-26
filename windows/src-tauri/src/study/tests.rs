@@ -544,7 +544,7 @@ fn tempfile_complete_session_reopens_progress_mastery_favorite_and_original_enri
         .collect::<crate::db::Result<Vec<_>>>()?;
     drop(db);
     let reopened = Database::open(&path)?;
-    assert_eq!(reopened.info()?.schema_version, 2);
+    assert_eq!(reopened.info()?.schema_version, 3);
     assert_eq!(reopened.info()?.table_counts.review_logs, 5);
     for (i, id) in ids.iter().enumerate() {
         assert_eq!(reopened.fetch_progress(*id)?, progress[i]);

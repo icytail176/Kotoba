@@ -4,6 +4,7 @@ use rusqlite::{Connection, TransactionBehavior};
 pub(super) const MIGRATIONS: &[(u32, &str)] = &[
     (1, include_str!("schema_1.sql")),
     (2, include_str!("schema_2.sql")),
+    (3, include_str!("schema_3.sql")),
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> Result<()> {
@@ -16,6 +17,8 @@ pub(super) fn apply(connection: &mut Connection) -> Result<()> {
         "SELECT id,word_id,state,due_at,interval_days,review_count,lapse_count,last_reviewed_at,created_at,updated_at FROM learning_progress LIMIT 0",
         "SELECT id,word_id,reviewed_at,rating,previous_state,next_state,previous_interval_days,next_interval_days,scheduled_due_at,error_types,typed_answer,expected_answer,question_direction_raw_value,reading_wrong_count,spelling_wrong_count,repeated_wrong_count FROM review_logs LIMIT 0",
         "SELECT manifest_version,format_version,namespace_uuid,manifest_fingerprint,identity_fingerprint FROM built_in_content LIMIT 0",
+        "SELECT canonical_id FROM deleted_builtins LIMIT 0",
+        "SELECT singleton,manifest FROM builtin_baseline LIMIT 0",
     ] { connection.prepare(statement)?; }
     Ok(())
 }

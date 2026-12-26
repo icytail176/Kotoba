@@ -217,9 +217,9 @@ impl Manifest {
     }
     /// Version fingerprint only, not a security signature or a lexical ID algorithm.
     pub fn fingerprint(&self) -> Result<String> {
-        let mut books = self.books.clone();
+        let mut books: Vec<_> = self.books.iter().collect();
         books.sort_by(|a, b| a.canonical_key.cmp(&b.canonical_key));
-        let mut entries = self.entries.clone();
+        let mut entries: Vec<_> = self.entries.iter().collect();
         entries.sort_by(|a, b| a.canonical_key.cmp(&b.canonical_key));
         let bytes = serde_json::to_vec(&(
             self.format_version,

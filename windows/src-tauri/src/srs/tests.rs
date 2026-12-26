@@ -272,7 +272,7 @@ fn formal_ratings_persist_and_reopen_without_fake_spelling_or_duplicate_log() ->
     let db = Database::open(&path)?;
     assert_eq!(db.fetch_progress(word)?, Some(second.progress));
     assert_eq!(recent_review_logs(&db, word, 10)?.len(), 2);
-    assert_eq!(db.info()?.schema_version, 2);
+    assert_eq!(db.info()?.schema_version, 3);
     Ok(())
 }
 #[test]

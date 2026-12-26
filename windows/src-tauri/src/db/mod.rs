@@ -162,3 +162,6 @@ mod builtin_tests;
 
 #[cfg(test)]
 mod product_tests;
+
+#[cfg(test)]
+mod w05_tests;
