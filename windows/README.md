@@ -1,6 +1,6 @@
 # Kotoba Windows Client
 
-**Kotoba Preview 0.3.0 · Windows x64** — internal W2 build. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
+**Kotoba Preview 0.3.0 · Windows x64** — W3 development branch. The downloadable preview remains at W2. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
 
 Use the NSIS setup executable for the per-user trial. MSI is an alternative for installer validation. Install only one of the two. A first installation may need internet access to download WebView2. See [Tauri Windows installer options](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options). The app uses a bundled vocabulary and runs locally. Export a Windows backup before removing the preview.
 
@@ -8,9 +8,15 @@ The hosted Windows smoke test uses a disposable profile, installs to a path cont
 
 The client uses Tauri 2, Svelte 5, TypeScript and Rust. SvelteKit uses the static adapter and Vite.
 
+## Resume a study session
+
+Press Esc during study to pause. Closing the window also preserves the last committed step. Choose **继续学习** on 今日学习 to resume the same group, including card side, retry order, spelling questions, hints and submitted answers. Unsubmitted text and IME composition are never stored. Starting another group requires confirmation. Discarding a paused group keeps its committed ratings.
+
+One group can be active per local database. Each rating updates the schedule, review log and position in one transaction. Resuming in another window invalidates older commands. A changed word, progress record or review log can invalidate the group after an edit or restore. The home screen offers to clear the invalid checkpoint.
+
 ## Local automatic backups
 
-Before upgrading from W1, export a Windows backup and keep a copy of the closed W1 data directory. W1 cannot open a schema 4 database. The Windows v2 JSON format remains compatible with W1 because it includes only the schema 3 vocabulary and study entities.
+Before upgrading from W2 or earlier, export a Windows backup, close the app and copy the data directory. W2 cannot open a schema 5 database. Windows v2 JSON still carries the schema 3 vocabulary and study entities. Paused groups stay on the device and are excluded from manual and automatic backups.
 
 Automatic backups are enabled by default. Committed edits schedule a snapshot after 30 seconds of inactivity or 120 seconds of continuous changes. The pending state survives restarts. Import and restore commits exclude the backup worker. The app checks each candidate against the source snapshot before publishing it in `automatic-backups/index.json`. It keeps the latest verified copy for up to seven distinct local dates. Files saved separately are outside rotation. These are local, unencrypted JSON files limited to 256 MiB each.
 
@@ -34,7 +40,7 @@ npm ci
 npm run tauri dev
 ```
 
-Running `tauri dev` on macOS verifies the shared application stack and macOS WebView layout. Physical Windows UI runtime remains **NOT TESTED**. Windows CI validates native Rust tests and EXE/MSI/NSIS builds; signing is not configured.
+Running `tauri dev` on macOS verifies the shared application stack and macOS WebView layout. Physical Windows UI runtime remains **NOT TESTED**. Pushes to `feature/windows-0.3` run the native tests, compile with `--no-bundle` and check the embedded dictionary. The manual workflow input `installers` enables NSIS and MSI packaging, uploads and install checks for final delivery. Signing is not configured.
 
 ## Validation
 
@@ -51,11 +57,11 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Lockfiles retain reproducible dependency resolution. Generated output and local dependencies are ignored. Frontend state tests use Node's built-in test runner and TypeScript stripping, without an added test framework.
+Lockfiles retain reproducible dependency resolution. The Rust checkpoint integration test also uses Node to run the TypeScript controller against a temporary SQLite file. Generated output and local dependencies are ignored. Frontend state tests use Node's built-in test runner and TypeScript stripping, without an added test framework.
 
 ## Data and services
 
-The Rust backend upgrades the local SQLite store to schema 4 in a transaction. Make a backup before using a test build. Earlier clients cannot open an upgraded store. The embedded dictionary is checked by identity on launch. Local edits are compared with the previous dictionary on a content upgrade. Confirmed deletions are tracked separately from missing rows. Older stores cannot distinguish previous deletions from accidental gaps.
+The Rust backend upgrades the local SQLite store to schema 5 in a transaction. Make a backup before using a test build. Earlier clients cannot open an upgraded store. The embedded dictionary is checked by identity on launch. Local edits are compared with the previous dictionary on a content upgrade. Confirmed deletions are tracked separately from missing rows. Older stores cannot distinguish previous deletions from accidental gaps.
 
 Windows backup v2 includes built-in deletion markers. This client also accepts Windows v1 backups. Import and export share a 256 MiB backup limit. CSV files have a separate 64 MiB limit. A merge keeps locally deleted words and can restore edits onto a fresh install. A backup deletion cannot remove local edits, favorites, progress or history. Explicit overwrite can bring back a locally deleted word.
 

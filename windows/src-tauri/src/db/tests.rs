@@ -121,7 +121,7 @@ fn file_backed_migration_crud_reopen_is_idempotent() -> TestResult {
     }
     {
         let db = Database::open(&path)?;
-        assert_eq!(db.info()?.schema_version, 4);
+        assert_eq!(db.info()?.schema_version, 5);
         assert_eq!(db.fetch_book(b.id)?, Some(b));
         assert_eq!(db.fetch_word(w.id)?, Some(w.clone()));
         assert_eq!(db.fetch_progress(w.id)?, Some(p));
@@ -420,11 +420,11 @@ fn future_schema_rejected_without_reset() -> TestResult {
     let path = directory.path().join("future.sqlite3");
     let db = Database::open(&path)?;
     db.upsert_book(&book()?)?;
-    db.connection.pragma_update(None, "user_version", 5)?;
+    db.connection.pragma_update(None, "user_version", 6)?;
     drop(db);
     assert!(matches!(
         Database::open(&path),
-        Err(DatabaseError::UnsupportedSchema(5))
+        Err(DatabaseError::UnsupportedSchema(6))
     ));
     let c = Connection::open(&path)?;
     assert_eq!(
@@ -434,7 +434,7 @@ fn future_schema_rejected_without_reset() -> TestResult {
     );
     assert_eq!(
         c.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))?,
-        5
+        6
     );
     Ok(())
 }
@@ -513,5 +513,30 @@ fn errors_sorted_roundtrip_and_tags_preserve_content() -> TestResult {
         "expressionDirection;meaning;reading;readingDirection;spelling"
     );
     assert_eq!(db.fetch_word(id(2)?)?.map(|w| w.tags), Some(word(2)?.tags));
+    Ok(())
+}
+
+#[test]
+fn checkpoint_migration_failure_leaves_v4_and_all_records_intact() -> TestResult {
+    let mut connection = Connection::open_in_memory()?;
+    migrations::apply_plan(&mut connection, &migrations::MIGRATIONS[..4])?;
+    let mut db = Database { connection };
+    db.upsert_book(&book()?)?;
+    db.upsert_word(&word(2)?)?;
+    db.upsert_progress(&progress(3, id(2)?)?)?;
+    db.insert_log(&log(4, id(2)?, 50)?)?;
+    db.connection
+        .execute("CREATE TABLE study_checkpoint (legacy TEXT)", [])?;
+    assert!(matches!(
+        migrations::apply(&mut db.connection),
+        Err(DatabaseError::Migration { version: 5, .. })
+    ));
+    assert_eq!(db.info()?.schema_version, 4);
+    assert_eq!(db.study_log(id(4)?)?, Some(log(4, id(2)?, 50)?));
+    db.connection.execute("DROP TABLE study_checkpoint", [])?;
+    migrations::apply(&mut db.connection)?;
+    assert_eq!(db.info()?.schema_version, 5);
+    assert_eq!(db.fetch_progress(id(2)?)?, Some(progress(3, id(2)?)?));
+    assert_eq!(db.study_log(id(4)?)?, Some(log(4, id(2)?, 50)?));
     Ok(())
 }

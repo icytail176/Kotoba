@@ -1,4 +1,5 @@
 use super::{
+    checkpoint,
     models::*,
     queue::{self, QueuePolicy},
     service,
@@ -35,46 +36,62 @@ pub(crate) fn study_start(
     settings: tauri::State<'_, Mutex<crate::settings::SettingsStore>>,
     review_limit: u32,
     database: tauri::State<'_, Mutex<Database>>,
-) -> Result<SessionStart> {
+    replace: Option<checkpoint::Ticket>,
+) -> Result<checkpoint::Opened> {
     let now = time::now()?;
     let context = SystemLocalTimeContextProvider.context(now)?;
-    queue::start(
-        &*lock(&database)?,
+    let randomizes = settings
+        .lock()
+        .map_err(|_| StudyError {
+            code: "save",
+            message: "本地设置暂时不可用。",
+        })?
+        .get()
+        .randomizes_study_order;
+    checkpoint::start(
+        &mut *lock(&database)?,
         book_id,
         mode,
-        now,
-        &context.calendar,
         QueuePolicy {
             new_limit,
             review_limit,
-            randomizes: settings
-                .lock()
-                .map_err(|_| StudyError {
-                    code: "save",
-                    message: "本地设置暂时不可用。",
-                })?
-                .get()
-                .randomizes_study_order,
+            randomizes,
         },
-        context.name,
+        now,
+        context,
+        replace,
     )
 }
 #[tauri::command]
-pub(crate) fn study_formal(
-    request: FormalRequest,
+pub(crate) fn study_notice(
     database: tauri::State<'_, Mutex<Database>>,
-) -> Result<FormalCommit> {
-    let context = SystemLocalTimeContextProvider.context(request.now)?;
-    service::formal(&mut *lock(&database)?, request, &context.calendar)
+) -> Result<Option<checkpoint::Notice>> {
+    checkpoint::notice(&*lock(&database)?)
 }
 #[tauri::command]
-pub(crate) fn study_reinforcement_mastered(
-    word_id: Id,
-    expected_progress: LearningProgress,
-    now: Timestamp,
+pub(crate) fn study_resume(
+    ticket: checkpoint::Ticket,
     database: tauri::State<'_, Mutex<Database>>,
-) -> Result<LearningProgress> {
-    service::reinforcement_mastered(&mut *lock(&database)?, word_id, expected_progress, now)
+) -> Result<checkpoint::Opened> {
+    checkpoint::resume(&mut *lock(&database)?, ticket)
+}
+#[tauri::command]
+pub(crate) fn study_step(
+    ticket: checkpoint::Ticket,
+    action: checkpoint::Action,
+    database: tauri::State<'_, Mutex<Database>>,
+) -> Result<checkpoint::Change> {
+    checkpoint::step(&mut *lock(&database)?, ticket, action, |now| {
+        Ok(SystemLocalTimeContextProvider.context(now)?.calendar)
+    })
+}
+#[tauri::command]
+pub(crate) fn study_discard(
+    ticket: checkpoint::Ticket,
+    confirmed: bool,
+    database: tauri::State<'_, Mutex<Database>>,
+) -> Result<()> {
+    checkpoint::discard(&*lock(&database)?, ticket, confirmed)
 }
 #[tauri::command]
 pub(crate) fn study_favorite(
@@ -83,11 +100,4 @@ pub(crate) fn study_favorite(
     database: tauri::State<'_, Mutex<Database>>,
 ) -> Result<bool> {
     service::favorite(&mut *lock(&database)?, word_id, expected, time::now()?)
-}
-#[tauri::command]
-pub(crate) fn study_enrich(
-    entries: Vec<Enrichment>,
-    database: tauri::State<'_, Mutex<Database>>,
-) -> Result<()> {
-    service::enrich(&mut *lock(&database)?, entries)
 }

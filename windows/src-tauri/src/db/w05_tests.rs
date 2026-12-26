@@ -129,7 +129,7 @@ fn legacy_backup_and_schema_three_migration_rollback() -> TestResult {
     c.execute_batch("DROP INDEX logs_by_date;")?;
     migrations::apply(&mut c)?;
     let db = Database { connection: c };
-    assert_eq!(db.info()?.schema_version, 4);
+    assert_eq!(db.info()?.schema_version, 5);
     let old=br#"{"format":"kotoba-windows-local","formatVersion":1,"databaseSchema":2,"manifestVersion":null,"exportedAt":1,"books":[],"words":[],"progress":[],"logs":[]}"#;
     db.backup_restore(&Backup::parse(old)?, RestorePolicy::Merge, true)?;
     Ok(())

@@ -76,9 +76,8 @@ impl Database {
         expected: bool,
         now: Timestamp,
     ) -> Result<bool> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // SAVEPOINT works both independently and inside a checkpoint commit.
+        let tx = self.connection.savepoint()?;
         let changed=tx.execute("UPDATE vocabulary_words SET is_favorite=?1,updated_at=?2 WHERE id=?3 AND is_archived=0 AND is_favorite=?4",params![!expected,now,word,expected])?;
         if changed != 1 {
             return Err(StudyError {
@@ -90,9 +89,8 @@ impl Database {
         Ok(!expected)
     }
     pub(crate) fn study_enrich(&mut self, entries: &[Enrichment]) -> Result<()> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // SAVEPOINT works both independently and inside a checkpoint commit.
+        let tx = self.connection.savepoint()?;
         let mut seen = std::collections::HashSet::new();
         for entry in entries {
             if !seen.insert(entry.log_id)

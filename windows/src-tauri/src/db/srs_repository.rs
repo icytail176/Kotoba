@@ -22,6 +22,11 @@ impl Database {
         &mut self,
         work: impl FnOnce(&SrsRepository<'_>) -> Result<T>,
     ) -> Result<T> {
+        // When a study command already holds BEGIN IMMEDIATE, its outer
+        // transaction also owns rollback of progress, log and checkpoint.
+        if !self.connection.is_autocommit() {
+            return work(&self.srs_read());
+        }
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;

@@ -93,8 +93,8 @@ export function dispatchKey(e: KeyInput, c: KeyContext): Command | null {
 export const shortcutReference = (platform: Platform) => [
     { title: "通用", items: [["快捷键帮助", "?"], ["聚焦搜索", `${modifierLabel(platform)}+F`]] },
     { title: "今日学习", items: [["学习新词", "L"], ["复习旧词", "R"], ["聚焦单词搜索", `${modifierLabel(platform)}+F`], ["选择 / 打开 / 关闭搜索建议", "↑ / ↓ / Enter / Escape"]] },
-    { title: "学习卡片", items: [["显示答案", "Space"], ["忘记 / 模糊 / 认识", "1 / 2 / 3"], ["熟练", "Delete / Backspace"], ["收藏或取消收藏", "F"], ["切换卡片页（答案已显示且有活用）", "← / →"], ["退出本组", "Escape"]] },
-    { title: "拼写", items: [["提交 / 下一题", "Enter"], ["第一轮假名提示", `${modifierLabel(platform)}+Shift+H`], ["退出本组", "Escape"]] },
+    { title: "学习卡片", items: [["显示答案", "Space"], ["忘记 / 模糊 / 认识", "1 / 2 / 3"], ["熟练", "Delete / Backspace"], ["收藏或取消收藏", "F"], ["切换卡片页（答案已显示且有活用）", "← / →"], ["暂停本组", "Escape"]] },
+    { title: "拼写", items: [["提交 / 下一题", "Enter"], ["第一轮假名提示", `${modifierLabel(platform)}+Shift+H`], ["暂停本组", "Escape"]] },
     { title: "学习小结", items: [["返回首页", "Enter"]] },
 ];
 export class CompositionGuard {

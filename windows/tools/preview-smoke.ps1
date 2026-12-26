@@ -72,7 +72,7 @@ with sqlite3.connect(path.as_uri() + '?mode=rw', uri=True) as db:
     assert db.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
     assert not db.execute('PRAGMA foreign_key_check').fetchall()
     assert db.execute('SELECT count(*) FROM vocabulary_words').fetchone()[0] == 10609
-    assert db.execute('PRAGMA user_version').fetchone() == (4,)
+    assert db.execute('PRAGMA user_version').fetchone() == (5,)
     assert db.execute('SELECT enabled FROM automatic_backup').fetchone() == (1,)
     if phase == "initial":
         db.execute("UPDATE vocabulary_words SET is_favorite = 1 WHERE canonical_key = 'jlpt:n5:000001'")

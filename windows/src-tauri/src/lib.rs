@@ -165,10 +165,11 @@ pub fn run() -> tauri::Result<()> {
             word_detail,
             study::ipc::study_availability,
             study::ipc::study_start,
-            study::ipc::study_formal,
-            study::ipc::study_reinforcement_mastered,
-            study::ipc::study_favorite,
-            study::ipc::study_enrich
+            study::ipc::study_notice,
+            study::ipc::study_resume,
+            study::ipc::study_step,
+            study::ipc::study_discard,
+            study::ipc::study_favorite
         ])
         .run(tauri::generate_context!())
 }

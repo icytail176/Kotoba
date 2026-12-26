@@ -12,7 +12,7 @@ let { state: view, input, hint, submit, compositionstart, compositionend, compos
     hintKeys: string;
 } = $props();
 let field = $state<HTMLInputElement>();
-$effect(() => { const id = view.question?.wordId; const phase = view.phase; const locked = view.locked; const feedback = view.feedback; void id; void phase; void feedback; if (!locked)
+$effect(() => { const id = view.question?.wordId; const phase = view.phase; const locked = view.locked; const feedback = view.feedback; void id; void phase; void feedback; if (!locked && !view.pending)
     void tick().then(() => field?.focus()); });
 </script>
 {#if view.question}
@@ -23,7 +23,7 @@ $effect(() => { const id = view.question?.wordId; const phase = view.phase; cons
     {#if view.phase==="spellingExpression"}{#if view.question.context}<p lang="ja">{view.question.context}</p>{#if view.question.exampleChinese}<p class="muted">{view.question.exampleChinese}</p>{/if}{/if}<div class="hint">{#if view.hint}<p>假名提示：<span lang="ja">{view.question.reading}</span></p>{:else}<button onclick={hint} disabled={view.pending||view.locked||composing}>提示 <kbd>{hintKeys}</kbd></button>{/if}</div>{:else}<p class="muted">{view.question.meaning}</p>{/if}
    </div>
    <label for="study-answer">答案</label>
-   <input bind:this={field} id="study-answer" lang="ja" autocomplete="off" spellcheck="false" value={view.answer} oninput={e=>input(e.currentTarget.value)} oncompositionstart={compositionstart} oncompositionend={compositionend} disabled={view.locked||view.pending} placeholder={view.phase==="spellingReading"?"输入假名":"输入日语单词"} />
+   <input bind:this={field} id="study-answer" lang="ja" autocomplete="off" maxlength="16384" spellcheck="false" value={view.answer} oninput={e=>input(e.currentTarget.value)} oncompositionstart={compositionstart} oncompositionend={compositionend} disabled={view.locked||view.pending} placeholder={view.phase==="spellingReading"?"输入假名":"输入日语单词"} />
    {#if view.feedback}<div role="status" class="feedback"><strong>{view.feedback==="correct"?"正确":"拼写错误，请重新输入"}</strong>{#if view.feedback==="incorrect"}<p>正确答案：<span lang="ja">{view.question.expected}</span></p>{/if}{#if view.requeued}<p>本次已纠正；该词已加入本轮队尾，稍后将再次测试。</p>{/if}</div>{/if}
    <button class="primary" onclick={submit} disabled={view.pending||composing||(!view.locked&&!view.answer.trim())}>{view.locked?"下一题":"提交"} <kbd>Enter</kbd></button>
   </div>

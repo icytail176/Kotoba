@@ -29,21 +29,43 @@ export interface Availability {
     masteredCount: number;
     timezone: string;
 }
-export interface FormalRequest {
-    wordId: string;
-    expectedProgress: Progress | null;
-    rating: Rating;
-    now: number;
-}
 export interface FormalCommit {
     progress: Progress;
     logId: string;
     automaticMastery: boolean;
     didLapse: boolean;
 }
+export interface Ticket {
+    id: string;
+    sequence: number;
+}
+export interface Notice {
+    ticket: Ticket;
+    valid: boolean;
+    bookName: string;
+    phase: string;
+    remaining: number;
+}
 export interface SessionStart {
     cards: Card[];
-    timezone: string;
+    ticket: Ticket | null;
+    group: {
+        bookName: string;
+        timezone: string;
+        items: {
+            id: string;
+            log: { id: string; rating: Rating } | null;
+            didLapse: boolean;
+            retryCount: number;
+        }[];
+        queue: number[];
+        index: number;
+        revealed: boolean;
+        cardPage: number;
+        expressionOrder: string[];
+        readingOrder: string[];
+        spelling: import("./spelling.ts").SpellingCheckpoint | null;
+    } | null;
 }
 export interface Enrichment {
     wordId: string;
@@ -55,11 +77,25 @@ export interface Enrichment {
     spellingWrongCount: number;
 }
 export type Direction = "meaningToExpression" | "expressionToReading";
+export type StudyAction =
+    | { kind: "reveal"; wordId: string }
+    | { kind: "page"; wordId: string; page: number }
+    | { kind: "rate"; wordId: string; rating: Rating; now: number; retry: boolean }
+    | { kind: "favorite"; wordId: string; expected: boolean }
+    | { kind: "spell"; state: import("./spelling.ts").SpellingCheckpoint }
+    | { kind: "complete"; entries: Enrichment[] };
+export interface Change {
+    ticket: Ticket | null;
+    formal: FormalCommit | null;
+    mastery: Progress | null;
+    favorite: boolean | null;
+}
 export interface StudyService {
     availability(bookId: string): Promise<Availability>;
-    start(bookId: string, mode: Mode, newLimit: number, reviewLimit: number): Promise<SessionStart>;
-    formal(request: FormalRequest): Promise<FormalCommit>;
-    reinforcementMastered(wordId: string, expectedProgress: Progress, now: number): Promise<Progress>;
+    start(bookId: string, mode: Mode, newLimit: number, reviewLimit: number, replace: Ticket | null): Promise<SessionStart>;
+    notice(): Promise<Notice | null>;
+    resume(ticket: Ticket): Promise<SessionStart>;
+    discard(ticket: Ticket): Promise<void>;
+    step(ticket: Ticket, action: StudyAction): Promise<Change>;
     favorite(wordId: string, expected: boolean): Promise<boolean>;
-    enrich(entries: Enrichment[]): Promise<void>;
 }

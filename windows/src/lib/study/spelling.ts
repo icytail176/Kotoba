@@ -30,6 +30,7 @@ export interface PhaseResult {
     usedHint: boolean;
     requeueCount: number;
     passedFirstTry: boolean;
+    passedRetry: boolean;
 }
 export interface WordResult {
     expression: PhaseResult;
@@ -38,13 +39,21 @@ export interface WordResult {
     lastExpectedAnswer: string | null;
     lastQuestionDirectionRawValue: Direction | null;
 }
+export interface SpellingCheckpoint {
+    reading: boolean;
+    queue: string[];
+    locked: boolean;
+    hint: boolean;
+    hadWrong: boolean;
+    results: [string, WordResult][];
+}
 export interface RoundSummary {
     totalCount: number;
     firstAttemptCorrectCount: number;
     retryCorrectCount: number;
     usedHintCount: number;
 }
-const phaseResult = (): PhaseResult => ({ requiresSpelling: false, wrongCount: 0, usedHint: false, requeueCount: 0, passedFirstTry: false });
+const phaseResult = (): PhaseResult => ({ requiresSpelling: false, wrongCount: 0, usedHint: false, requeueCount: 0, passedFirstTry: false, passedRetry: false });
 export function questions(cards: Card[], direction: Direction): Question[] {
     const seen = new Set<string>();
     return cards.flatMap(({ word, expectedProgress }) => {
@@ -71,8 +80,6 @@ export class SpellingSession {
     hint = false;
     private hadWrong = false;
     private usedHint = false;
-    private first = { expression: new Set<string>(), reading: new Set<string>() };
-    private retries = { expression: new Set<string>(), reading: new Set<string>() };
     readonly results = new Map<string, WordResult>();
     readonly expression: Question[];
     readonly reading: Question[];
@@ -128,10 +135,9 @@ export class SpellingSession {
         }
         else if (result[phase].requeueCount === 0) {
             result[phase].passedFirstTry = true;
-            this.first[phase].add(q.wordId);
         }
         else
-            this.retries[phase].add(q.wordId);
+            result[phase].passedRetry = true;
         return "submitted";
     }
     private advance() { this.index++; if (this.index >= this.queue.length) {
@@ -143,5 +149,39 @@ export class SpellingSession {
         else
             this.phase = "completed";
     } this.answer = ""; this.locked = false; this.feedback = null; this.hint = false; this.hadWrong = false; this.usedHint = false; }
-    roundSummary(phase: "expression" | "reading"): RoundSummary { return { totalCount: new Set(this[phase].map(q => q.wordId)).size, firstAttemptCorrectCount: this.first[phase].size, retryCorrectCount: this.retries[phase].size, usedHintCount: phase === "expression" ? [...this.results.values()].filter(r => r.expression.usedHint).length : 0 }; }
+    checkpoint(): SpellingCheckpoint {
+        // Only graded answers belong on disk. Drafts and IME text stay in the input.
+        return {
+            reading: this.phase === "reading",
+            queue: this.queue.slice(this.index).map(q => q.wordId),
+            locked: this.locked, hint: this.hint, hadWrong: this.hadWrong,
+            results: structuredClone([...this.results])
+        };
+    }
+    restore(state: SpellingCheckpoint) {
+        this.phase = state.reading ? "reading" : "expression";
+        const questions = new Map(this[this.phase].map(q => [q.wordId, q]));
+        this.queue = state.queue.map(id => {
+            const q = questions.get(id);
+            if (!q) throw { code: "conflict" };
+            return q;
+        });
+        this.index = 0;
+        this.locked = state.locked;
+        this.hadWrong = state.hadWrong;
+        this.usedHint = this.hint = state.hint;
+        this.feedback = this.locked ? "correct" : this.hadWrong ? "incorrect" : null;
+        this.answer = this.locked ? this.current?.expected ?? "" : "";
+        this.results.clear();
+        for (const [id, result] of state.results) this.results.set(id, result);
+    }
+    roundSummary(phase: "expression" | "reading"): RoundSummary {
+        const results = [...this.results.values()].map(r => r[phase]);
+        return {
+            totalCount: this[phase].length,
+            firstAttemptCorrectCount: results.filter(r => r.passedFirstTry).length,
+            retryCorrectCount: results.filter(r => r.passedRetry).length,
+            usedHintCount: results.filter(r => r.usedHint).length
+        };
+    }
 }

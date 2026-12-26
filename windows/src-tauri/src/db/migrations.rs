@@ -6,6 +6,7 @@ pub(super) const MIGRATIONS: &[(u32, &str)] = &[
     (2, include_str!("schema_2.sql")),
     (3, include_str!("schema_3.sql")),
     (4, include_str!("schema_4.sql")),
+    (5, include_str!("schema_5.sql")),
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> Result<()> {
@@ -13,6 +14,7 @@ pub(super) fn apply(connection: &mut Connection) -> Result<()> {
     // Validate the current shape as well as the version marker; never recreate a
     // malformed existing database. Future migrations extend this validation.
     for statement in [
+        "SELECT session_id,sequence,payload FROM study_checkpoint LIMIT 0",
         "SELECT id,name,book_description,created_at,updated_at,is_built_in,canonical_id,canonical_key FROM word_books LIMIT 0",
         "SELECT id,japanese,kana,chinese_meaning,part_of_speech,jlpt_level,example_japanese,example_chinese,tags,created_at,updated_at,is_archived,is_favorite,loanword_source_term,loanword_source_language_code,loanword_is_wasei,loanword_is_partial,word_book_id,canonical_id,canonical_key FROM vocabulary_words LIMIT 0",
         "SELECT id,word_id,state,due_at,interval_days,review_count,lapse_count,last_reviewed_at,created_at,updated_at FROM learning_progress LIMIT 0",

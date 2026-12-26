@@ -123,7 +123,7 @@ impl Database {
         Ok(())
     }
     pub fn fetch_word(&self, id: Id) -> Result<Option<VocabularyWord>> {
-        Ok(self.connection.query_row("SELECT id,japanese,kana,chinese_meaning,part_of_speech,jlpt_level,example_japanese,example_chinese,tags,created_at,updated_at,is_archived,is_favorite,loanword_source_term,loanword_source_language_code,loanword_is_wasei,loanword_is_partial,word_book_id,canonical_id,canonical_key FROM vocabulary_words WHERE id=?1", [id], read_vocabulary_words).optional()?)
+        Ok(self.connection.prepare_cached("SELECT id,japanese,kana,chinese_meaning,part_of_speech,jlpt_level,example_japanese,example_chinese,tags,created_at,updated_at,is_archived,is_favorite,loanword_source_term,loanword_source_language_code,loanword_is_wasei,loanword_is_partial,word_book_id,canonical_id,canonical_key FROM vocabulary_words WHERE id=?1")?.query_row( [id], read_vocabulary_words).optional()?)
     }
     pub fn words_by_book(&self, id: Id) -> Result<Vec<VocabularyWord>> {
         let mut query = self.connection.prepare("SELECT id,japanese,kana,chinese_meaning,part_of_speech,jlpt_level,example_japanese,example_chinese,tags,created_at,updated_at,is_archived,is_favorite,loanword_source_term,loanword_source_language_code,loanword_is_wasei,loanword_is_partial,word_book_id,canonical_id,canonical_key FROM vocabulary_words WHERE word_book_id=?1 ORDER BY created_at,id")?;
@@ -142,7 +142,7 @@ impl Database {
         Ok(())
     }
     pub fn fetch_progress(&self, id: Id) -> Result<Option<LearningProgress>> {
-        Ok(self.connection.query_row("SELECT id,word_id,state,due_at,interval_days,review_count,lapse_count,last_reviewed_at,created_at,updated_at FROM learning_progress WHERE word_id=?1", [id], read_learning_progress).optional()?)
+        Ok(self.connection.prepare_cached("SELECT id,word_id,state,due_at,interval_days,review_count,lapse_count,last_reviewed_at,created_at,updated_at FROM learning_progress WHERE word_id=?1")?.query_row( [id], read_learning_progress).optional()?)
     }
     /// Exact UTC cutoff for minute states; caller supplies end-of-local-day for review.
     /// This query is storage filtering, not a scheduler or a study queue.
@@ -166,6 +166,9 @@ impl Database {
         let errors = errors.join(";");
         self.connection.execute("INSERT INTO review_logs (id,word_id,reviewed_at,rating,previous_state,next_state,previous_interval_days,next_interval_days,scheduled_due_at,error_types,typed_answer,expected_answer,question_direction_raw_value,reading_wrong_count,spelling_wrong_count,repeated_wrong_count) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)", params![item.id, item.word_id, item.reviewed_at, item.rating, item.previous_state, item.next_state, item.previous_interval_days, item.next_interval_days, item.scheduled_due_at, errors, item.typed_answer, item.expected_answer, item.question_direction_raw_value, item.reading_wrong_count, item.spelling_wrong_count, item.repeated_wrong_count])?;
         Ok(())
+    }
+    pub(crate) fn study_log(&self, id: Id) -> Result<Option<ReviewLog>> {
+        Ok(self.connection.prepare_cached("SELECT id,word_id,reviewed_at,rating,previous_state,next_state,previous_interval_days,next_interval_days,scheduled_due_at,error_types,typed_answer,expected_answer,question_direction_raw_value,reading_wrong_count,spelling_wrong_count,repeated_wrong_count FROM review_logs WHERE id=?1")?.query_row( [id],read_review_logs).optional()?)
     }
     pub fn recent_logs(&self, word_id: Id, limit: u32) -> Result<Vec<ReviewLog>> {
         let mut query = self.connection.prepare("SELECT id,word_id,reviewed_at,rating,previous_state,next_state,previous_interval_days,next_interval_days,scheduled_due_at,error_types,typed_answer,expected_answer,question_direction_raw_value,reading_wrong_count,spelling_wrong_count,repeated_wrong_count FROM review_logs WHERE word_id=?1 ORDER BY reviewed_at DESC,id LIMIT ?2")?;
