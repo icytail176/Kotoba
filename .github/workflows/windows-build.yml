@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/windows-client
+      - feature/windows-0.3
     paths:
       - "windows/**"
       - ".github/workflows/windows-build.yml"
@@ -143,7 +144,7 @@ jobs:
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: kotoba-windows-phase1
+          name: kotoba-windows-x64-${{ github.sha }}
           path: |
             windows/src-tauri/target/release/kotoba-windows.exe
             windows/src-tauri/target/release/bundle/nsis/*.exe
