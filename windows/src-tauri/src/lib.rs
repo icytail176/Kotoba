@@ -121,6 +121,10 @@ pub fn run() -> tauri::Result<()> {
                 settings::SettingsStore::open(&directory).map_err(std::io::Error::other)?,
             ));
             app.manage(Mutex::new(product::files::Staging::default()));
+            database.track_backup_changes()?;
+            app.manage(
+                product::automatic::Automatic::start(&directory).map_err(std::io::Error::other)?,
+            );
             app.manage(Mutex::new(database));
             Ok(())
         })
@@ -144,6 +148,12 @@ pub fn run() -> tauri::Result<()> {
             product::product_save_settings,
             product::files::product_export_quality,
             product::files::product_pick_import,
+            product::automatic::automatic_status,
+            product::automatic::automatic_enable,
+            product::automatic::automatic_save,
+            product::automatic::automatic_preview,
+            product::automatic::automatic_export,
+            product::files::product_restore_preview,
             product::files::product_confirm_import,
             product::files::product_cancel_import,
             product::files::product_export_file,

@@ -8,7 +8,7 @@ use super::{
 use crate::vocabulary::Manifest;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Backup {
     pub format: String,
@@ -23,19 +23,44 @@ pub struct Backup {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deleted_builtin_ids: Vec<Id>,
 }
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RestorePolicy {
     Merge,
     SkipExisting,
     Overwrite,
 }
-#[derive(Debug, Serialize, Default)]
+#[derive(Debug, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreSummary {
     pub inserted: u32,
     pub updated: u32,
     pub skipped: u32,
+    /// Overlaps updated/skipped. Different content under one identity.
+    pub conflicts: u32,
+    pub removed_words: u32,
+}
+impl RestoreSummary {
+    fn record<T: PartialEq>(
+        &mut self,
+        incoming: &T,
+        existing: Option<&T>,
+        update: impl FnOnce(&T) -> bool,
+    ) -> bool {
+        if let Some(old) = existing {
+            if old != incoming {
+                self.conflicts += 1;
+            }
+            if !update(old) {
+                self.skipped += 1;
+                return false;
+            }
+            self.updated += 1;
+        } else {
+            self.inserted += 1;
+        }
+        true
+    }
 }
 fn invalid() -> DatabaseError {
     DatabaseError::InvalidData("invalid or incompatible Windows backup")
@@ -217,7 +242,7 @@ impl Database {
         self.product_transaction(|db| db.read_backup(now))
     }
 
-    fn read_backup(&self, now: Timestamp) -> Result<Backup> {
+    pub(crate) fn read_backup(&self, now: Timestamp) -> Result<Backup> {
         let mut stmt=self.connection.prepare("SELECT id,japanese,kana,chinese_meaning,part_of_speech,jlpt_level,example_japanese,example_chinese,tags,created_at,updated_at,is_archived,is_favorite,loanword_source_term,loanword_source_language_code,loanword_is_wasei,loanword_is_partial,word_book_id,canonical_id,canonical_key FROM vocabulary_words ORDER BY id")?;
         let words = stmt
             .query_map([], read_vocabulary_words)?
@@ -238,6 +263,7 @@ impl Database {
         Ok(Backup {
             format: "kotoba-windows-local".into(),
             format_version: 2,
+            // Windows v2 contains the schema-3 entities only, never backup job state.
             database_schema: 3,
             manifest_version: self.manifest_version()?,
             exported_at: now,
@@ -259,7 +285,36 @@ impl Database {
         }
         let manifest = Manifest::embedded()?;
         input.validate_against(&manifest)?;
-        self.product_transaction(|db| db.restore_snapshot(input, policy, &manifest))
+        self.product_transaction(|db| db.restore_snapshot(input, policy, &manifest, true))
+    }
+
+    pub(crate) fn restore_preview(
+        &self,
+        input: &Backup,
+        policy: RestorePolicy,
+    ) -> Result<(i64, RestoreSummary)> {
+        let manifest = Manifest::embedded()?;
+        input.validate_against(&manifest)?;
+        self.product_transaction(|db| {
+            Ok((
+                db.backup_schedule()?.revision,
+                db.restore_snapshot(input, policy, &manifest, false)?,
+            ))
+        })
+    }
+
+    pub(crate) fn restore_reviewed(
+        &self,
+        input: &Backup,
+        policy: RestorePolicy,
+        revision: i64,
+    ) -> Result<RestoreSummary> {
+        self.product_transaction(|db| {
+            if db.backup_schedule()?.revision != revision {
+                return Err(DatabaseError::InvalidData("stale restore preview"));
+            }
+            db.backup_restore(input, policy, true)
+        })
     }
 
     fn restore_snapshot(
@@ -267,6 +322,7 @@ impl Database {
         input: &Backup,
         policy: RestorePolicy,
         manifest: &Manifest,
+        apply: bool,
     ) -> Result<RestoreSummary> {
         // Remap in memory and validate all conflicts before the first database write.
         let local = self.read_backup(input.exported_at)?;
@@ -310,8 +366,13 @@ impl Database {
         let mut staged = input.clone();
         // A merge must not resurrect a locally deleted word via its progress/log rows.
         let mut skipped = 0;
+        let deleted: HashSet<_> = local.deleted_builtin_ids.iter().copied().collect();
+        let deleted_conflicts = input
+            .words
+            .iter()
+            .filter(|w| w.canonical_id.is_some_and(|c| deleted.contains(&c)))
+            .count() as u32;
         if !matches!(policy, RestorePolicy::Overwrite) && !local.deleted_builtin_ids.is_empty() {
-            let deleted: HashSet<_> = local.deleted_builtin_ids.iter().copied().collect();
             let omit: HashSet<_> = input
                 .words
                 .iter()
@@ -406,97 +467,80 @@ impl Database {
                 return Err(invalid());
             }
         }
-        let db = self;
         let mut summary = RestoreSummary {
             skipped,
+            conflicts: deleted_conflicts,
             ..Default::default()
         };
         let pristine = pristine_words(&local, manifest);
         for canonical in &staged.deleted_builtin_ids {
+            if deleted.contains(canonical) {
+                summary.skipped += 1;
+                continue;
+            }
             if let Some(id) = word_canonical.get(canonical) {
-                // Deletions on another installation never erase local edits or study history.
+                summary.conflicts += 1;
                 if matches!(policy, RestorePolicy::SkipExisting) || !pristine.contains(id) {
                     summary.skipped += 1;
                     continue;
                 }
-                db.connection
-                    .execute("DELETE FROM vocabulary_words WHERE id=?1", [id])?;
+                summary.removed_words += 1;
+                if apply {
+                    self.connection
+                        .execute("DELETE FROM vocabulary_words WHERE id=?1", [id])?;
+                }
             }
-            let inserted = db.connection.execute(
-                "INSERT OR IGNORE INTO deleted_builtins(canonical_id) VALUES (?1)",
-                [canonical],
-            )?;
-            if inserted == 0 {
-                summary.skipped += 1;
-            } else {
-                summary.updated += 1;
+            if apply {
+                self.connection.execute(
+                    "INSERT INTO deleted_builtins(canonical_id) VALUES (?1)",
+                    [canonical],
+                )?;
             }
+            summary.updated += 1;
         }
+        // Count using the exact predicates used to commit, without speculative SQL writes.
         for b in &staged.books {
-            match local_books.get(&b.id) {
-                None => {
-                    db.upsert_book(b)?;
-                    summary.inserted += 1
-                }
-                Some(old) if should_update(policy, b.updated_at, old.updated_at) => {
-                    db.upsert_book(b)?;
-                    summary.updated += 1
-                }
-                _ => summary.skipped += 1,
+            if summary.record(b, local_books.get(&b.id).copied(), |old| {
+                should_update(policy, b.updated_at, old.updated_at)
+            }) && apply
+            {
+                self.upsert_book(b)?;
             }
         }
         for w in &staged.words {
-            match local_words.get(&w.id) {
-                None => {
-                    if let Some(canonical) = w.canonical_id {
-                        db.connection.execute(
-                            "DELETE FROM deleted_builtins WHERE canonical_id=?1",
-                            [canonical],
-                        )?;
-                    }
-                    db.upsert_word(w)?;
-                    summary.inserted += 1
+            let old = local_words.get(&w.id).copied();
+            if summary.record(w, old, |old| {
+                should_update(policy, w.updated_at, old.updated_at)
+                    || (matches!(policy, RestorePolicy::Merge)
+                        && pristine.contains(&w.id)
+                        && (w.updated_at != w.created_at || w.is_favorite || w.is_archived))
+            }) && apply
+            {
+                if let Some(canonical) = w.canonical_id.filter(|id| deleted.contains(id)) {
+                    self.connection.execute(
+                        "DELETE FROM deleted_builtins WHERE canonical_id=?1",
+                        [canonical],
+                    )?;
                 }
-                Some(old)
-                    if should_update(policy, w.updated_at, old.updated_at)
-                        || (matches!(policy, RestorePolicy::Merge)
-                            && pristine.contains(&w.id)
-                            && (w.updated_at != w.created_at
-                                || w.is_favorite
-                                || w.is_archived)) =>
-                {
-                    db.upsert_word(w)?;
-                    summary.updated += 1
-                }
-                _ => summary.skipped += 1,
+                self.upsert_word(w)?;
             }
         }
         for p in &staged.progress {
-            match local_progress.get(&p.id) {
-                None => {
-                    db.upsert_progress(p)?;
-                    summary.inserted += 1
-                }
-                Some(old) if should_update(policy, p.updated_at, old.updated_at) => {
-                    db.upsert_progress(p)?;
-                    summary.updated += 1
-                }
-                _ => summary.skipped += 1,
+            if summary.record(p, local_progress.get(&p.id).copied(), |old| {
+                should_update(policy, p.updated_at, old.updated_at)
+            }) && apply
+            {
+                self.upsert_progress(p)?;
             }
         }
         for l in &staged.logs {
-            match local_logs.get(&l.id) {
-                None => {
-                    db.insert_log(l)?;
-                    summary.inserted += 1
-                }
-                Some(_) if matches!(policy, RestorePolicy::Overwrite) => {
-                    db.connection
+            let old = local_logs.get(&l.id).copied();
+            if summary.record(l, old, |_| matches!(policy, RestorePolicy::Overwrite)) && apply {
+                if old.is_some() {
+                    self.connection
                         .execute("DELETE FROM review_logs WHERE id=?1", [l.id])?;
-                    db.insert_log(l)?;
-                    summary.updated += 1
                 }
-                _ => summary.skipped += 1,
+                self.insert_log(l)?;
             }
         }
         Ok(summary)

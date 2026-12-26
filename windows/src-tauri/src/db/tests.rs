@@ -1,10 +1,10 @@
 use super::{migrations, models::*, Database, DatabaseError};
 use rusqlite::{params, Connection};
 type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub(super) fn id(n: u128) -> TestResult<Id> {
+pub(crate) fn id(n: u128) -> TestResult<Id> {
     Ok(Id::parse(&uuid::Uuid::from_u128(n).to_string())?)
 }
-pub(super) fn book() -> TestResult<WordBook> {
+pub(crate) fn book() -> TestResult<WordBook> {
     Ok(WordBook {
         id: id(1)?,
         name: "Test".into(),
@@ -16,7 +16,7 @@ pub(super) fn book() -> TestResult<WordBook> {
         canonical_key: None,
     })
 }
-pub(super) fn word(n: u128) -> TestResult<VocabularyWord> {
+pub(crate) fn word(n: u128) -> TestResult<VocabularyWord> {
     Ok(VocabularyWord {
         id: id(n)?,
         japanese: "ことば".into(),
@@ -40,7 +40,7 @@ pub(super) fn word(n: u128) -> TestResult<VocabularyWord> {
         canonical_key: None,
     })
 }
-pub(super) fn progress(n: u128, word_id: Id) -> TestResult<LearningProgress> {
+pub(crate) fn progress(n: u128, word_id: Id) -> TestResult<LearningProgress> {
     Ok(LearningProgress {
         id: id(n)?,
         word_id,
@@ -54,7 +54,7 @@ pub(super) fn progress(n: u128, word_id: Id) -> TestResult<LearningProgress> {
         updated_at: Timestamp(321),
     })
 }
-pub(super) fn log(n: u128, word_id: Id, date: i64) -> TestResult<ReviewLog> {
+pub(crate) fn log(n: u128, word_id: Id, date: i64) -> TestResult<ReviewLog> {
     Ok(ReviewLog {
         id: id(n)?,
         word_id,
@@ -121,7 +121,7 @@ fn file_backed_migration_crud_reopen_is_idempotent() -> TestResult {
     }
     {
         let db = Database::open(&path)?;
-        assert_eq!(db.info()?.schema_version, 3);
+        assert_eq!(db.info()?.schema_version, 4);
         assert_eq!(db.fetch_book(b.id)?, Some(b));
         assert_eq!(db.fetch_word(w.id)?, Some(w.clone()));
         assert_eq!(db.fetch_progress(w.id)?, Some(p));
@@ -420,11 +420,11 @@ fn future_schema_rejected_without_reset() -> TestResult {
     let path = directory.path().join("future.sqlite3");
     let db = Database::open(&path)?;
     db.upsert_book(&book()?)?;
-    db.connection.pragma_update(None, "user_version", 4)?;
+    db.connection.pragma_update(None, "user_version", 5)?;
     drop(db);
     assert!(matches!(
         Database::open(&path),
-        Err(DatabaseError::UnsupportedSchema(4))
+        Err(DatabaseError::UnsupportedSchema(5))
     ));
     let c = Connection::open(&path)?;
     assert_eq!(
@@ -434,7 +434,7 @@ fn future_schema_rejected_without_reset() -> TestResult {
     );
     assert_eq!(
         c.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))?,
-        4
+        5
     );
     Ok(())
 }

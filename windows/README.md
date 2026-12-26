@@ -1,12 +1,20 @@
 # Kotoba Windows Client
 
-**Kotoba Preview 0.3.0 · Windows x64** — internal W1 build. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
+**Kotoba Preview 0.3.0 · Windows x64** — internal W2 build. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
 
 Use the NSIS setup executable for the per-user trial. MSI is an alternative for installer validation. Install only one of the two. A first installation may need internet access to download WebView2. See [Tauri Windows installer options](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options). The app uses a bundled vocabulary and runs locally. Export a Windows backup before removing the preview.
 
 The hosted Windows smoke test uses a disposable profile, installs to a path containing Chinese characters and spaces, launches the app, checks WebView2 and the preview database, then verifies a synthetic favorite survives reinstall and uninstall. Windows 11 desktop interaction, display scaling and Microsoft IME still require hands-on checks.
 
 The client uses Tauri 2, Svelte 5, TypeScript and Rust. SvelteKit uses the static adapter and Vite.
+
+## Local automatic backups
+
+Before upgrading from W1, export a Windows backup and keep a copy of the closed W1 data directory. W1 cannot open a schema 4 database. The Windows v2 JSON format remains compatible with W1 because it includes only the schema 3 vocabulary and study entities.
+
+Automatic backups are enabled by default. Committed edits schedule a snapshot after 30 seconds of inactivity or 120 seconds of continuous changes. The pending state survives restarts. Import and restore commits exclude the backup worker. The app checks each candidate against the source snapshot before publishing it in `automatic-backups/index.json`. It keeps the latest verified copy for up to seven distinct local dates. Files saved separately are outside rotation. These are local, unencrypted JSON files limited to 256 MiB each.
+
+In 设置 → 自动备份, choose a history entry to export or review. Select merge, skip existing, or overwrite and check the counts before confirming. If the local records change during preview, refresh the preview. Backup history and the on/off preference are local to the profile and are not imported.
 
 ## Product UI
 
@@ -47,7 +55,7 @@ Lockfiles retain reproducible dependency resolution. Generated output and local 
 
 ## Data and services
 
-The Rust backend upgrades the local SQLite store to schema 3 in a transaction. Make a backup before using a test build. Earlier clients cannot open an upgraded store. The embedded dictionary is checked by identity on launch. Local edits are compared with the previous dictionary on a content upgrade. Confirmed deletions are tracked separately from missing rows. Older stores cannot distinguish previous deletions from accidental gaps.
+The Rust backend upgrades the local SQLite store to schema 4 in a transaction. Make a backup before using a test build. Earlier clients cannot open an upgraded store. The embedded dictionary is checked by identity on launch. Local edits are compared with the previous dictionary on a content upgrade. Confirmed deletions are tracked separately from missing rows. Older stores cannot distinguish previous deletions from accidental gaps.
 
 Windows backup v2 includes built-in deletion markers. This client also accepts Windows v1 backups. Import and export share a 256 MiB backup limit. CSV files have a separate 64 MiB limit. A merge keeps locally deleted words and can restore edits onto a fresh install. A backup deletion cannot remove local edits, favorites, progress or history. Explicit overwrite can bring back a locally deleted word.
 

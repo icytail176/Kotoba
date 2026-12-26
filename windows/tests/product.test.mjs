@@ -24,3 +24,31 @@ test('statistics switching 7 to 30 days never publishes stale range',async()=>{c
 test('kana static reference matches complete Mac groups and historical labels',()=>{assert.deepEqual(kanaGroups.map(g=>g.rows.flatMap(r=>r.entries).filter(Boolean).length),[48,25,33]);const all=kanaGroups.flatMap(g=>g.rows.flatMap(r=>r.entries).filter(Boolean));assert.equal(new Set(all.map(e=>e.hiragana)).size,106);assert.equal(new Set(all.map(e=>e.katakana)).size,106);assert.ok(all.every(e=>e.romaji.length));assert.deepEqual(all.filter(e=>e.historical).map(e=>e.romaji),['wi','we']);assert.equal(all.find(e=>e.hiragana==='を').romaji,'wo');});
 test('kana arrow navigation skips absent cells and remains bounded',()=>{const group=kanaGroups[0];assert.equal(kanaMove(group,35,'ArrowRight'),37);assert.equal(kanaMove(group,35,'ArrowDown'),40);assert.equal(kanaMove(group,0,'ArrowLeft'),0);assert.equal(kanaMove(group,50,'ArrowDown'),50);assert.equal(isSafeReferenceKey(key('ArrowRight',{isComposing:true})),false);});
 test('help and card paging share IME/repeat/pending/modal/editing guards',()=>{const c={phase:'flashcard',editing:false,spellingInput:false,composing:false,dialog:false,pending:false,revealed:true,platform:'windows',hasSecondaryPage:true};assert.deepEqual(dispatchKey(key('ArrowRight'),c),{kind:'pageNext'});assert.deepEqual(dispatchKey(key('?',{shiftKey:true}),c),{kind:'help'});for(const guard of [{composing:true},{pending:true},{dialog:true},{editing:true},{revealed:false}])assert.equal(dispatchKey(key('ArrowRight'),{...c,...guard}),null);for(const value of ['?','ArrowLeft','ArrowRight'])for(const e of [{repeat:true},{isComposing:true},{keyCode:229}])assert.equal(dispatchKey(key(value,e),c),null);const ime=new CompositionGuard();const turn=[];ime.start();ime.end(fn=>turn.push(fn));assert.equal(dispatchPageKey(key('?'),{...c,composing:ime.active}),null);turn[0]();assert.equal(dispatchPageKey(key('?'),{...c,composing:ime.active}),'help');assert.equal(dispatchPageKey(key('?'),{...c,editing:true}),null);assert.equal(shortcutReference('windows').find(s=>s.title==='通用').items[0][1],'?');});
+
+test('automatic history uses an opaque id, cancellation never restores and stale data requires a fresh preview', async()=>{
+    const h=files({
+        automaticPreview:async id => {
+            assert.equal(id,'selected-id');
+            return preview('backup');
+        },
+        confirmImport:async()=>{throw '词库已变化，请重新预览后再恢复。';}
+    });
+    await h.c.pickAutomatic('selected-id');
+    await h.c.confirm(false,'skip','overwrite');
+    assert.equal(h.c.state.error,null);
+    await h.c.confirm(true,'skip','merge');
+    assert.match(h.c.state.error,/重新预览/);
+    assert.equal(h.c.state.preview.token,'opaque-token');
+    await h.c.cancel();
+    assert.equal(h.c.state.preview,null);
+});
+
+test('missing automatic copies show a safe error and never expose a previous token',async()=>{
+    const h=files({automaticPreview:async()=>{throw '该备份缺失、内容已改变或校验失败，请选择其他日期。';}});
+    await h.c.pick('backup',null);
+    await h.c.pickAutomatic('missing');
+    assert.match(h.c.state.error,/选择其他日期/);
+    assert.equal(h.c.state.preview,null);
+    await h.c.confirm(true,'skip','overwrite');
+    assert.equal(h.calls.length,1);
+});

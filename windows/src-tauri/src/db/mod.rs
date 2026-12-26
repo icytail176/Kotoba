@@ -1,3 +1,4 @@
+pub(crate) mod automatic;
 pub mod backup;
 mod builtin;
 pub mod csv;
@@ -155,7 +156,7 @@ impl Database {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod builtin_tests;

@@ -174,6 +174,27 @@ export interface Preview {
         }[];
     } | null;
 }
+export type RestorePolicy = 'merge' | 'skipExisting' | 'overwrite';
+export interface RestoreSummary {
+    inserted: number;
+    updated: number;
+    skipped: number;
+    conflicts: number;
+    removedWords: number;
+}
+export interface BackupEntry {
+    id: string;
+    day: number;
+    createdAt: number;
+    size: number;
+}
+export interface BackupStatus {
+    enabled: boolean;
+    pending: boolean;
+    busy: boolean;
+    error: string | null;
+    entries: BackupEntry[];
+}
 export interface FileSummary {
     csv: {
         imported: number;
@@ -181,11 +202,7 @@ export interface FileSummary {
         skipped: number;
         errors: number;
     } | null;
-    backup: {
-        inserted: number;
-        updated: number;
-        skipped: number;
-    } | null;
+    backup: RestoreSummary | null;
 }
 export const dateText = (micros: number) => new Date(micros / 1000).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
 export const timeText = (micros: number) => new Date(micros / 1000).toLocaleString("zh-CN");

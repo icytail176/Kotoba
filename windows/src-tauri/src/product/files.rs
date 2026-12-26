@@ -1,16 +1,17 @@
 //! Native dialog access and opaque staged import plans. Frontend never supplies paths.
-use super::{lock, now, result};
+use super::{automatic::Automatic, lock, now, result};
 use crate::{
     db::{self, backup::*, csv::*, models::*},
     settings::{atomic_write, atomic_write_with},
 };
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::sync::Arc;
 use std::{path::Path, sync::Mutex};
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 const MAX_CSV: u64 = 64 * 1024 * 1024;
-const MAX_BACKUP: u64 = 256 * 1024 * 1024;
+pub(super) const MAX_BACKUP: u64 = 256 * 1024 * 1024;
 const BACKUP_TOO_LARGE: &str = "Windows 本地备份超过 256 MiB，操作已停止，原文件已保留。";
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,9 +33,9 @@ impl FileKind {
         }
     }
 }
-enum Plan {
+pub(super) enum Plan {
     Csv(CsvPlan, ImportTarget, db::quality::QualityReport),
-    Backup(Backup),
+    Backup(Backup, Option<(RestorePolicy, i64)>),
 }
 #[derive(Default)]
 pub(crate) struct Staging {
@@ -58,7 +59,7 @@ pub(crate) struct Preview {
     deleted_builtins: usize,
     quality: Option<db::quality::QualityReport>,
 }
-fn safe_file(path: &Path, extension: &str) -> Result<(), String> {
+pub(super) fn safe_file(path: &Path, extension: &str) -> Result<(), String> {
     if path
         .extension()
         .and_then(|e| e.to_str())
@@ -85,7 +86,7 @@ fn read_csv(path: &Path) -> Result<String, String> {
 }
 
 // Limit the reader itself as well as the initial file size (the file may grow).
-fn read_backup(path: &Path, limit: u64) -> Result<Backup, String> {
+pub(super) fn read_backup(path: &Path, limit: u64) -> Result<Backup, String> {
     let file = std::fs::File::open(path).map_err(|_| "备份文件无法读取。")?;
     let metadata = file.metadata().map_err(|_| "无法读取备份文件信息。")?;
     if !metadata.is_file() {
@@ -123,7 +124,7 @@ impl<W: Write> Write for BoundedWriter<W> {
     }
 }
 
-fn write_backup(path: &Path, backup: &Backup, limit: u64) -> Result<(), String> {
+pub(super) fn write_backup(path: &Path, backup: &Backup, limit: u64) -> Result<(), String> {
     backup
         .validate()
         .map_err(|_| "备份校验失败，原文件已保留。")?;
@@ -221,25 +222,7 @@ pub(crate) async fn product_pick_import(
                 tauri::async_runtime::spawn_blocking(move || read_backup(&path, MAX_BACKUP))
                     .await
                     .map_err(|_| "备份读取未完成。".to_string())??;
-            (
-                Preview {
-                    token,
-                    kind: "backup",
-                    file_name,
-                    valid_rows: 0,
-                    duplicate_rows: 0,
-                    errors: vec![],
-                    error_count: 0,
-                    sample: vec![],
-                    books: backup.books.len(),
-                    words: backup.words.len(),
-                    progress: backup.progress.len(),
-                    logs: backup.logs.len(),
-                    deleted_builtins: backup.deleted_builtin_ids.len(),
-                    quality: None,
-                },
-                Plan::Backup(backup),
-            )
+            backup_plan(token, file_name, backup)
         }
     };
     app.state::<Mutex<Staging>>()
@@ -248,6 +231,58 @@ pub(crate) async fn product_pick_import(
         .plan = Some((token, plan));
     Ok(Some(preview))
 }
+pub(super) fn backup_plan(token: Id, file_name: String, backup: Backup) -> (Preview, Plan) {
+    (
+        Preview {
+            token,
+            kind: "backup",
+            file_name,
+            valid_rows: 0,
+            duplicate_rows: 0,
+            errors: vec![],
+            error_count: 0,
+            sample: vec![],
+            books: backup.books.len(),
+            words: backup.words.len(),
+            progress: backup.progress.len(),
+            logs: backup.logs.len(),
+            deleted_builtins: backup.deleted_builtin_ids.len(),
+            quality: None,
+        },
+        Plan::Backup(backup, None),
+    )
+}
+impl Staging {
+    pub(super) fn stage(&mut self, preview: &Preview, plan: Plan) {
+        self.plan = Some((preview.token, plan));
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn product_restore_preview(
+    app: tauri::AppHandle,
+    token: Id,
+    policy: RestorePolicy,
+) -> Result<RestoreSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let staging = app.state::<Mutex<Staging>>();
+        let mut staged = staging.lock().map_err(|_| "导入服务暂时不可用。")?;
+        let Some((id, Plan::Backup(backup, reviewed))) = &mut staged.plan else {
+            return Err("预览已失效，请重新选择备份。".into());
+        };
+        if *id != token {
+            return Err("预览已失效，请重新选择备份。".into());
+        }
+        *reviewed = None;
+        let database = app.state::<Mutex<db::Database>>();
+        let (revision, summary) = result(lock(&database)?.restore_preview(backup, policy))?;
+        *reviewed = Some((policy, revision));
+        Ok(summary)
+    })
+    .await
+    .map_err(|_| "预览未完成。")?
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FileSummary {
@@ -277,6 +312,8 @@ pub(crate) async fn product_confirm_import(
         if *id != token {
             return Err("预览已失效，请重新选择文件。".into());
         }
+        let automatic = app.state::<Arc<Automatic>>();
+        let _pause = automatic.pause()?;
         let db = lock(&database)?;
         let summary = match plan {
             Plan::Csv(plan, target, _) => FileSummary {
@@ -289,14 +326,13 @@ pub(crate) async fn product_confirm_import(
                 ))?),
                 backup: None,
             },
-            Plan::Backup(plan) => FileSummary {
-                csv: None,
-                backup: Some(result(db.backup_restore(
-                    plan,
-                    restore_policy.ok_or("请选择恢复方式。")?,
-                    true,
-                ))?),
-            },
+            Plan::Backup(plan, Some((policy, revision))) if Some(*policy) == restore_policy => {
+                FileSummary {
+                    csv: None,
+                    backup: Some(result(db.restore_reviewed(plan, *policy, *revision))?),
+                }
+            }
+            Plan::Backup(..) => return Err("请先核对当前恢复方式的预览。".into()),
         };
         staged.plan = None;
         Ok(summary)
@@ -355,6 +391,7 @@ pub(crate) async fn product_export_file(
                     .map_err(|_| "文件保存失败，原文件已保留，请检查权限。".to_string())
             }
             FileKind::Backup => {
+                app.state::<Arc<Automatic>>().check_destination(&path)?;
                 // Drop the database guard before validation, encoding or disk I/O.
                 let backup = result(lock(&state)?.backup_snapshot(now()?))?;
                 write_backup(&path, &backup, MAX_BACKUP)

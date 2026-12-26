@@ -5,6 +5,7 @@ pub(super) const MIGRATIONS: &[(u32, &str)] = &[
     (1, include_str!("schema_1.sql")),
     (2, include_str!("schema_2.sql")),
     (3, include_str!("schema_3.sql")),
+    (4, include_str!("schema_4.sql")),
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> Result<()> {
@@ -19,6 +20,7 @@ pub(super) fn apply(connection: &mut Connection) -> Result<()> {
         "SELECT manifest_version,format_version,namespace_uuid,manifest_fingerprint,identity_fingerprint FROM built_in_content LIMIT 0",
         "SELECT canonical_id FROM deleted_builtins LIMIT 0",
         "SELECT singleton,manifest FROM builtin_baseline LIMIT 0",
+        "SELECT enabled,revision,first_change,last_change FROM automatic_backup WHERE singleton=1",
     ] { connection.prepare(statement)?; }
     Ok(())
 }

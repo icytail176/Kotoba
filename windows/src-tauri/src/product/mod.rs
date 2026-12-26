@@ -1,4 +1,5 @@
 //! Typed product commands. Storage errors never become ordinary user text.
+pub(crate) mod automatic;
 pub(crate) mod files;
 use crate::{
     db::{
@@ -17,6 +18,9 @@ fn lock<'a>(
 }
 fn result<T>(value: db::Result<T>) -> Result<T, String> {
     value.map_err(|error| match error {
+        db::DatabaseError::InvalidData("stale restore preview") => {
+            "词库已变化，请重新预览后再恢复。".into()
+        }
         db::DatabaseError::InvalidData("confirmation required") => "请先确认此操作。".into(),
         db::DatabaseError::InvalidData("duplicate expression and reading in book") => {
             "此词书已有相同表记和读音的单词。".into()

@@ -37,3 +37,26 @@ test("the window, NSIS installer and uninstaller use the same multi-size Windows
     }
     for (const size of [16, 24, 32, 48, 64, 256]) assert.ok(sizes.has(size));
 });
+
+test("light and dark palettes stay outside green hues with readable text and controls", () => {
+    const css = read("src/lib/styles/tokens.css").toString();
+    const styles = css.split("@media (prefers-color-scheme: dark)");
+    assert.equal(styles.length,2);
+    for (const [i,style] of styles.entries()){
+        const colors = Object.fromEntries([...style.matchAll(/--([a-z-]+):\s*#([0-9a-f]{6})/gi)].map(([,name,hex])=>[name,hex]));
+        if(i===0)assert.equal(colors.background,'ffffff');
+        const luminosity = hex => {
+            const [r,g,b]=hex.match(/../g).map(c=>parseInt(c,16)/255);
+            assert.ok(g<=Math.max(r,b), 'unexpected green tone #'+hex);
+            const linear = n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4;
+            return .2126*linear(r)+.7152*linear(g)+.0722*linear(b);
+        };
+        Object.values(colors).forEach(luminosity);
+        for(const fg of ['accent','text-primary','text-secondary','danger']){
+            for(const bg of ['background','surface','surface-secondary']){
+                const [a,b]=[luminosity(colors[fg]),luminosity(colors[bg])].sort((a,b)=>b-a);
+                assert.ok((a+.05)/(b+.05)>=4.5,fg+' on '+bg);
+            }
+        }
+    }
+});
