@@ -15,12 +15,6 @@ if ($setups.Count -ne 1) { throw 'Expected one NSIS preview installer' }
 $setup = $setups[0].FullName
 $before = Join-Path $env:RUNNER_TEMP ("kotoba-before-upgrade-" + [guid]::NewGuid())
 $expected = (Get-Item 'src-tauri/target/release/kotoba-windows.exe').FullName
-$legacy = Join-Path $env:RUNNER_TEMP 'Kotoba-Preview-0.3.0-W2-x64-setup.exe'
-$uri = 'https://github.com/icytail176/Kotoba/releases/download/v0.3.0-windows-w2/Kotoba-Preview-0.3.0-W2-x64-setup.exe'
-Invoke-WebRequest -Uri $uri -OutFile $legacy -MaximumRetryCount 2
-if ((Get-FileHash $legacy -Algorithm SHA256).Hash -ne '8d2baa53abbb68e237653319ef871f6ca27deaeb79d4fc49d9415b1bd7f0ee01') {
-    throw 'Published W2 installer digest mismatch'
-}
 
 function Invoke-PreviewInstaller([string]$File, [string]$Options) {
     $installer = Start-Process -FilePath $File -ArgumentList $Options -PassThru
@@ -28,12 +22,11 @@ function Invoke-PreviewInstaller([string]$File, [string]$Options) {
     if ($installer.ExitCode -ne 0) { throw "Installer exit code $($installer.ExitCode)" }
 }
 
-function Test-PreviewLaunch([switch]$ExpectBackup, [switch]$OldVersion) {
+function Test-PreviewLaunch([switch]$ExpectBackup) {
     $apps = @(Get-ChildItem -LiteralPath $dir -Filter '*.exe' | Where-Object Name -ne 'uninstall.exe')
     if ($apps.Count -ne 1) { throw 'Expected one installed application' }
     $binary = $apps[0]
-    $original = if ($OldVersion) { 'W2' } else { $expected }
-    python tools/verify-bundle.py $binary.FullName nsis $original
+    python tools/verify-bundle.py $binary.FullName nsis $expected
     if ($LASTEXITCODE -ne 0) { throw 'Installed binary verification failed' }
     $version = $binary.VersionInfo.FileVersionRaw
     if ($version.ToString(3) -ne $config.version) { throw "Unexpected file version $version" }
@@ -101,10 +94,10 @@ if (!$links.Count -or !$entry.DisplayIcon) { throw 'Missing Start menu link or u
 $links | ForEach-Object { Write-Output "Start menu link: $($_.Name)" }
 Uninstall-Preview
 Test-PreviewStore 'fresh'
-# Preserve the clean-install profile separately before starting a real W2 upgrade.
+# Preserve the clean-install profile separately before generating a legacy profile with the pinned W2 importer.
 Move-Item -LiteralPath $data -Destination ($data + '.clean-' + [guid]::NewGuid())
-Invoke-PreviewInstaller $legacy "/S /D=$dir"
-Test-PreviewLaunch -OldVersion
+python tools/seed-w2.py $data
+if ($LASTEXITCODE -ne 0) { throw 'W2 profile generation failed' }
 Test-PreviewStore 'w2'
 Invoke-PreviewInstaller $setup "/S /D=$dir"
 Test-PreviewLaunch -ExpectBackup

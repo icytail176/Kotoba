@@ -28,8 +28,7 @@ jobs:
     name: Windows MSVC build
     runs-on: windows-latest
     env:
-      # main has no Windows workflow to dispatch. Only explicit candidate commits
-      # on the development branch should also execute packaging and lifecycle checks.
+      # Packaging on main is opt-in via workflow_dispatch.
       PACKAGE_INSTALLERS: >-
         ${{ (inputs.installers || github.ref == 'refs/heads/feature/windows-client' ||
              (github.ref == 'refs/heads/feature/windows-0.3' && startsWith(github.event.head_commit.message, '[windows-rc] ')))
@@ -169,7 +168,7 @@ jobs:
             if ($signature.Status -notin 'NotSigned', 'Valid') { throw 'Unexpected signature status' }
           }
 
-      - name: Verify fresh install, W2 upgrade, reinstall, uninstall and recovery
+      - name: Verify fresh install, W2 database upgrade, reinstall, uninstall and recovery
         if: env.PACKAGE_INSTALLERS == 'true'
         timeout-minutes: 10
         env:

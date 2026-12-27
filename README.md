@@ -5,7 +5,7 @@
 <h1 align="center">Kotoba</h1>
 
 <p align="center">
-  <strong>JLPT N5–N1</strong>　·　macOS 26.5+　·　Apple silicon / Intel
+  <strong>JLPT N5–N1</strong>　·　macOS 26.5+ (Apple silicon / Intel)　·　Windows 11 x64
 </p>
 
 <p align="center">
@@ -14,11 +14,19 @@
 
 ## 简体中文
 
-Kotoba 是为中文使用者设计的 macOS 日语背词应用。用内置的 **10,609 个 JLPT 词条**练习读音、拼写和词义。学习记录保存在本机，无需注册账号。
+Kotoba 是为中文使用者设计的日语背词应用，支持 macOS 和 Windows。用内置的 **10,609 个 JLPT 词条**练习读音、拼写和词义。学习记录保存在本机，无需注册账号。
 
-**[↓ 下载 Kotoba 0.3.0（Build 5）](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Build5-macOS-local-signed.zip)**　·　[更新说明](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0)
+**[↓ macOS · Build 5 (ZIP)](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Build5-macOS-local-signed.zip)**　·　**[↓ Windows 11 x64 (EXE)](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Windows-x64-setup.exe)**　·　[更新说明](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0)
 
-### 0.3.0 更新内容
+### Windows 11 x64
+
+Windows 版支持每日目标、暂停续学、错词强化和自动备份。安装包未签名，首次安装若缺少 WebView2，需要联网下载。安装后名称仍为 **Kotoba Preview**，在「设置 → 关于 Kotoba」中可看到「W6 发布候选版」。
+
+**从 W2 升级**　先导出 Windows JSON 备份，退出应用，再将 `%APPDATA%\com.fumi.kotoba.windows.preview` 整个文件夹复制到安全位置。运行上方 EXE 后，数据库将从版本 4 升至 5，W2 无法再打开升级后的数据库。两端不自动同步，JSON 备份不互通。可用 CSV 转移单词。
+
+[Windows 使用指南](windows/README.md)
+
+### macOS 版更新与使用指南
 
 | 功能 | 变化 |
 | --- | --- |
@@ -153,11 +161,19 @@ xcodebuild test \
 
 ## 日本語
 
-Kotoba は、中国語話者向けの macOS ネイティブ日本語学習アプリです。JLPT N5〜N1 の **10,609 語**で、読み・表記・意味を練習できます。学習記録はこの Mac に保存され、アカウント登録は不要です。
+Kotoba は、中国語話者向けの日本語学習アプリで、macOS と Windows に対応しています。JLPT N5〜N1 の **10,609 語**で、読み・表記・意味を練習できます。学習記録は端末に保存され、アカウント登録は不要です。
 
-**[↓ Kotoba 0.3.0（Build 5）をダウンロード](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Build5-macOS-local-signed.zip)**　·　[リリースノート](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0)
+**[↓ macOS · Build 5 (ZIP)](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Build5-macOS-local-signed.zip)**　·　**[↓ Windows 11 x64 (EXE)](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Windows-x64-setup.exe)**　·　[リリースノート](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0)
 
-### 0.3.0 の主な変更点
+### Windows 11 x64
+
+Windows 版では、毎日の目標設定、学習の中断と再開、苦手な単語の練習、自動バックアップが使えます。インストーラーは未署名です。WebView2 がない場合は初回インストール時にネット接続が必要です。アプリ名は **Kotoba Preview** のままで、「设置 → 关于 Kotoba」に「W6 发布候选版」と表示されます。
+
+**W2 からの更新**　Windows 版の JSON バックアップを書き出して終了し、`%APPDATA%\com.fumi.kotoba.windows.preview` フォルダー全体を別の場所にコピーしてください。上の EXE を実行するとデータベースがバージョン 4 から 5 に更新され、W2 では開けなくなります。両 OS 間の自動同期はなく、JSON バックアップに互換性はありません。単語の移行には CSV を使えます。
+
+[Windows 版ガイド](windows/README.md)
+
+### macOS 版の変更点と使い方
 
 | 機能 | 変更点 |
 | --- | --- |
@@ -325,11 +341,19 @@ xcodebuild test \
 
 ## English
 
-Kotoba is a native macOS app for Chinese-speaking learners of Japanese. Practice readings, spelling and meanings with **10,609 JLPT entries**. Progress stays on your Mac. No account required.
+Kotoba is a macOS and Windows app for Chinese-speaking learners of Japanese. Practice readings, spelling and meanings with **10,609 JLPT entries**. Progress stays on your device. No account required.
 
-**[↓ Download Kotoba 0.3.0 (Build 5)](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Build5-macOS-local-signed.zip)**　·　[Release notes](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0)
+**[↓ macOS · Build 5 (ZIP)](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Build5-macOS-local-signed.zip)**　·　**[↓ Windows 11 x64 (EXE)](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Windows-x64-setup.exe)**　·　[Release notes](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0)
 
-### What’s new in 0.3.0
+### Windows 11 x64
+
+Windows supports daily goals, session resume, mistake practice and automatic backups. The installer is unsigned. Setup needs internet access if WebView2 is missing. Windows still lists the app as **Kotoba Preview**. Look for “W6 发布候选版” under 设置 → 关于 Kotoba.
+
+**Upgrading from W2**　Export a Windows JSON backup, quit the app and copy the entire `%APPDATA%\com.fumi.kotoba.windows.preview` folder to a safe location. Run the EXE above. The database upgrades from version 4 to 5 and can no longer be opened by W2. There is no cross-device sync. Windows and macOS use incompatible JSON backups. Use CSV to transfer vocabulary.
+
+[Windows guide](windows/README.md)
+
+### macOS release notes and guide
 
 | Feature | Changes |
 | --- | --- |
