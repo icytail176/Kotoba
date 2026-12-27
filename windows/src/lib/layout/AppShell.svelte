@@ -19,7 +19,7 @@
 <a class="skip" href="#content">跳到主要内容</a>
 <div class="shell">
   <aside class="sidebar">
-    <div class="brand"><img class="mark" src={mark} width="40" height="40" alt="" /><div><strong>Kotoba</strong><p>Windows 预览版</p></div></div>
+    <div class="brand"><img class="mark" src={mark} width="40" height="40" alt="" /><div><strong>Kotoba</strong><p>Windows</p></div></div>
     <nav aria-label="主导航">{#each sections as section}<button aria-current={selected === section.name ? "page" : undefined} onclick={() => navigate(section.name)}><Icon name={section.icon} /><span>{section.name}</span></button>{/each}</nav>
     <div class="local"><span aria-hidden="true">●</span> 本地词库</div>
   </aside>

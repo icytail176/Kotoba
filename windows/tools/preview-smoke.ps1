@@ -87,9 +87,9 @@ Test-PreviewLaunch
 Test-PreviewStore 'fresh'
 $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
     Where-Object DisplayName -eq $config.productName | Select-Object -First 1
-if (!$entry) { throw 'Preview missing from uninstall list' }
+if (!$entry -or $entry.DisplayName -cne 'Kotoba') { throw 'Wrong name in uninstall list' }
 Write-Output "Uninstall entry: $($entry.DisplayName) $($entry.DisplayVersion) icon $($entry.DisplayIcon)"
-$links = @(Get-ChildItem ([Environment]::GetFolderPath('Programs')) -Recurse -Filter '*Kotoba*.lnk')
+$links = @(Get-ChildItem ([Environment]::GetFolderPath('Programs')) -Recurse -Filter 'Kotoba.lnk')
 if (!$links.Count -or !$entry.DisplayIcon) { throw 'Missing Start menu link or uninstall icon' }
 $links | ForEach-Object { Write-Output "Start menu link: $($_.Name)" }
 Uninstall-Preview

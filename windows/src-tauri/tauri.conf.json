@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Kotoba Preview",
+  "productName": "Kotoba",
   "version": "0.3.0",
   "identifier": "com.fumi.kotoba.windows.preview",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Kotoba Preview",
+        "title": "Kotoba",
         "width": 1100,
         "height": 760,
         "resizable": true,

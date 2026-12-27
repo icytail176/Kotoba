@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 const read = name => readFileSync(new URL("../" + name, import.meta.url));
 const config = JSON.parse(read("src-tauri/tauri.conf.json"));
 
-test("preview version, desktop identity and installation channels agree", () => {
+test("release version, desktop identity and installation channels agree", () => {
     const npm = JSON.parse(read("package.json"));
     const lock = JSON.parse(read("package-lock.json"));
     const cargo = file => read("src-tauri/" + file).toString()
@@ -14,7 +14,11 @@ test("preview version, desktop identity and installation channels agree", () => 
         cargo("Cargo.toml"), cargo("Cargo.lock")]) {
         assert.equal(version, config.version);
     }
-    assert.equal(config.productName, "Kotoba Preview");
+    assert.equal(config.productName, "Kotoba");
+    assert.ok(read("src/app.html").toString().includes("<title>Kotoba</title>"));
+    for (const file of ["src/lib/layout/AppShell.svelte", "src/lib/product/Settings.svelte", "src-tauri/Cargo.toml"]) {
+        assert.doesNotMatch(read(file).toString(), /Kotoba Preview|预览版|发布候选版|\bW6\b/i);
+    }
     assert.equal(config.app.windows[0].title, config.productName);
     assert.equal(config.identifier, "com.fumi.kotoba.windows.preview");
     assert.equal(config.bundle.windows.nsis.installMode, "currentUser");
