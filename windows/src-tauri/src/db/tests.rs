@@ -540,3 +540,35 @@ fn checkpoint_migration_failure_leaves_v4_and_all_records_intact() -> TestResult
     assert_eq!(db.study_log(id(4)?)?, Some(log(4, id(2)?, 50)?));
     Ok(())
 }
+
+#[test]
+fn failed_final_validation_preserves_w2_on_disk_and_a_clean_copy_can_upgrade() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("W2.sqlite3");
+    let copy = temp.path().join("before-upgrade.sqlite3");
+    let mut connection = Connection::open(&path)?;
+    migrations::apply_plan(&mut connection, &migrations::MIGRATIONS[..4])?;
+    let old = Database { connection };
+    old.upsert_book(&book()?)?;
+    old.upsert_word(&word(2)?)?;
+    old.upsert_progress(&progress(3, id(2)?)?)?;
+    old.insert_log(&log(4, id(2)?, 50)?)?;
+    let before = old.backup_export(Timestamp(100))?;
+    drop(old);
+    std::fs::copy(&path, &copy)?;
+
+    // The CREATE TABLE in migration 5 succeeds, but the old shape is wrong.
+    Connection::open(&path)?
+        .execute_batch("ALTER TABLE automatic_backup RENAME COLUMN revision TO missing_revision")?;
+    assert!(Database::open(&path).is_err());
+    let failed = Database {
+        connection: Connection::open(&path)?,
+    };
+    assert_eq!(failed.info()?.schema_version, 4);
+    assert!(!failed.connection.table_exists(None, "study_checkpoint")?);
+    assert_eq!(failed.backup_export(Timestamp(100))?, before);
+    let recovered = Database::open(&copy)?;
+    assert_eq!(recovered.info()?.schema_version, 5);
+    assert_eq!(recovered.backup_export(Timestamp(100))?, before);
+    Ok(())
+}

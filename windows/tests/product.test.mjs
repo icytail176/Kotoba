@@ -52,3 +52,18 @@ test('missing automatic copies show a safe error and never expose a previous tok
     await h.c.confirm(true,'skip','overwrite');
     assert.equal(h.calls.length,1);
 });
+
+test("a Mac V3 rejection clears any previous preview and never confirms an import", async () => {
+    const message = "备份校验失败。仅支持 Kotoba Windows 本地格式，无法恢复 Mac V3 文件。";
+    let attempts = 0;
+    const h = files({pickImport:async () => {
+        if (attempts++ === 0) return preview("backup");
+        throw message;
+    }});
+    await h.c.pick("backup", null);
+    await h.c.pick("backup", null);
+    assert.equal(h.c.state.error,message);
+    assert.equal(h.c.state.preview,null);
+    await h.c.confirm(true,"skip","overwrite");
+    assert.equal(h.calls.length,0);
+});

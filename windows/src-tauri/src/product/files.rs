@@ -454,6 +454,25 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
+    fn mac_v3_import_is_rejected_before_staging_with_a_specific_message() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("Mac 备份.json");
+        let mac = serde_json::json!({
+            "appVersion":"0.3.0", "schemaVersion":3, "exportedAt":"2026-12-25T00:00:00Z",
+            "wordBooks":[], "vocabularyWords":[], "learningProgress":[], "reviewLogs":[]
+        });
+        fs::write(&file, serde_json::to_vec(&mac)?)?;
+        let message =
+            read_backup(&file, MAX_BACKUP).expect_err("Mac backups are not Windows backups");
+        assert!(message.contains("无法恢复 Mac V3"));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&fs::read(file)?)?,
+            mac
+        );
+        Ok(())
+    }
+
+    #[test]
     fn backup_limit_is_symmetric_and_atomic() -> TestResult {
         let dir = tempfile::tempdir()?;
         let file = dir.path().join("本地 备份.json");

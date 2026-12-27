@@ -1,10 +1,10 @@
 # Kotoba Windows Client
 
-**Kotoba Preview 0.3.0 · Windows x64** — W5 development branch. The downloadable preview remains at W2. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
+**Kotoba Preview 0.3.0 · Windows x64** — W6 release candidate on the Windows development branch. See [candidate notes](docs/W6_CANDIDATE.md) before upgrading a W2 profile. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
 
 Use the NSIS setup executable for the per-user trial. MSI is an alternative for installer validation. Install only one of the two. A first installation may need internet access to download WebView2. See [Tauri Windows installer options](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options). The app uses a bundled vocabulary and runs locally. Export a Windows backup before removing the preview.
 
-The hosted Windows smoke test uses a disposable profile, installs to a path containing Chinese characters and spaces, launches the app, checks WebView2 and the preview database, then verifies a synthetic favorite survives reinstall and uninstall. Windows 11 desktop interaction, display scaling and Microsoft IME still require hands-on checks.
+The hosted Windows smoke test uses disposable profiles and a path containing Chinese characters and spaces. It checks a fresh install, upgrades the published W2 setup after verifying its SHA-256, then checks the installed binary, WebView2, profile, automatic backup, reinstall and uninstall recovery. Windows 11 desktop interaction, display scaling and Microsoft IME still require hands-on checks.
 
 The client uses Tauri 2, Svelte 5, TypeScript and Rust. SvelteKit uses the static adapter and Vite.
 
@@ -54,7 +54,9 @@ npm ci
 npm run tauri dev
 ```
 
-Running `tauri dev` on macOS verifies the shared application stack and macOS WebView layout. Physical Windows UI runtime remains **NOT TESTED**. Pushes to `feature/windows-0.3` run the native tests, compile with `--no-bundle` and check the embedded dictionary. The manual workflow input `installers` enables NSIS and MSI packaging, uploads and install checks for final delivery. Signing is not configured.
+Running `tauri dev` on macOS verifies the shared application stack and macOS WebView layout. Physical Windows UI runtime remains **NOT TESTED**. Regular pushes to `feature/windows-0.3` run the native tests, compile with `--no-bundle` and check the embedded dictionary. A candidate commit starting with `[windows-rc] ` on that branch also runs the W1 comparison, builds NSIS and MSI installers and uploads the outputs after NSIS lifecycle checks pass. Signing is not configured. Releases are published separately.
+
+To repeat the comparison, use a full checkout that includes W1 commit `81ec276`. Run `cargo test --locked` in `src-tauri` to populate the dependency cache, then run `python tools/compare-performance.py --output performance.json` in `windows`. The probe uses temporary copies of both source trees, full embedded dictionaries and 120,000 synthetic reviews. It measures data operations in optimized builds, excluding WebView startup, UI rendering and file dialogs. The Windows run records both JSON summaries in the workflow log.
 
 ## Validation
 

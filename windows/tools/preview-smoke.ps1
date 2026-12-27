@@ -13,6 +13,14 @@ if ((Test-Path $data) -or (Test-Path $previous)) { throw 'Runner profile is not 
 $setups = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe')
 if ($setups.Count -ne 1) { throw 'Expected one NSIS preview installer' }
 $setup = $setups[0].FullName
+$before = Join-Path $env:RUNNER_TEMP ("kotoba-before-upgrade-" + [guid]::NewGuid())
+$expected = (Get-FileHash 'src-tauri/target/release/kotoba-windows.exe' -Algorithm SHA256).Hash
+$legacy = Join-Path $env:RUNNER_TEMP 'Kotoba-Preview-0.3.0-W2-x64-setup.exe'
+$uri = 'https://github.com/icytail176/Kotoba/releases/download/v0.3.0-windows-w2/Kotoba-Preview-0.3.0-W2-x64-setup.exe'
+Invoke-WebRequest -Uri $uri -OutFile $legacy -MaximumRetryCount 2
+if ((Get-FileHash $legacy -Algorithm SHA256).Hash -ne '8d2baa53abbb68e237653319ef871f6ca27deaeb79d4fc49d9415b1bd7f0ee01') {
+    throw 'Published W2 installer digest mismatch'
+}
 
 function Invoke-PreviewInstaller([string]$File, [string]$Options) {
     $installer = Start-Process -FilePath $File -ArgumentList $Options -PassThru
@@ -20,10 +28,13 @@ function Invoke-PreviewInstaller([string]$File, [string]$Options) {
     if ($installer.ExitCode -ne 0) { throw "Installer exit code $($installer.ExitCode)" }
 }
 
-function Test-PreviewLaunch([switch]$ExpectBackup) {
+function Test-PreviewLaunch([switch]$ExpectBackup, [switch]$OldVersion) {
     $apps = @(Get-ChildItem -LiteralPath $dir -Filter '*.exe' | Where-Object Name -ne 'uninstall.exe')
     if ($apps.Count -ne 1) { throw 'Expected one installed application' }
     $binary = $apps[0]
+    $installed = (Get-FileHash $binary.FullName -Algorithm SHA256).Hash
+    if ($OldVersion -and $installed -eq $expected) { throw 'Expected the published W2 binary' }
+    if (!$OldVersion -and $installed -ne $expected) { throw 'Candidate did not replace the previous executable' }
     $version = $binary.VersionInfo.FileVersionRaw
     if ($version.ToString(3) -ne $config.version) { throw "Unexpected file version $version" }
     Write-Output "Installed $($binary.Name) version $version in Unicode path with spaces"
@@ -64,54 +75,48 @@ function Test-PreviewLaunch([switch]$ExpectBackup) {
 
 function Test-PreviewStore([string]$Phase) {
     if (!(Test-Path $db)) { throw 'Preview data was removed' }
-    @'
-from pathlib import Path
-import json, sqlite3, sys
-path, phase = Path(sys.argv[1]), sys.argv[2]
-with sqlite3.connect(path.as_uri() + '?mode=rw', uri=True) as db:
-    assert db.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
-    assert not db.execute('PRAGMA foreign_key_check').fetchall()
-    assert db.execute('SELECT count(*) FROM vocabulary_words').fetchone()[0] == 10609
-    assert db.execute('PRAGMA user_version').fetchone() == (5,)
-    assert db.execute('SELECT enabled FROM automatic_backup').fetchone() == (1,)
-    if phase == "initial":
-        db.execute("UPDATE vocabulary_words SET is_favorite = 1 WHERE canonical_key = 'jlpt:n5:000001'")
-        # The external fixture connection has no app TEMP triggers. Simulate a
-        # committed edit which was interrupted before its backup deadline.
-        db.execute("UPDATE automatic_backup SET revision=revision+1, first_change=0, last_change=0")
-    else:
-        assert db.execute('SELECT first_change,last_change FROM automatic_backup').fetchone() == (None,None)
-        folder = path.parent / 'automatic-backups'
-        entries = json.loads((folder / 'index.json').read_bytes())['entries']
-        assert len(entries) == 1
-        backup = json.loads((folder / ('Kotoba-' + entries[0]['id'] + '.json')).read_bytes())
-        assert backup['formatVersion'] == 2 and len(backup['words']) == 10609
-        assert next(w for w in backup['words'] if w['canonicalKey'] == 'jlpt:n5:000001')['isFavorite']
-        print("Automatic backup verified on", phase)
-    assert db.execute("SELECT is_favorite FROM vocabulary_words WHERE canonical_key = 'jlpt:n5:000001'").fetchone() == (1,)
-    print("Preview database valid, 10609 words, synthetic favorite retained:", phase)
-'@ | python - $db $Phase
+    python tools/preview-store.py $db $before $Phase
     if ($LASTEXITCODE -ne 0) { throw "Preview store verification failed at $Phase" }
+}
+
+function Uninstall-Preview {
+    Invoke-PreviewInstaller (Join-Path $dir 'uninstall.exe') '/S'
+    $deadline = [datetime]::UtcNow.AddSeconds(30)
+    while ((Test-Path (Join-Path $dir 'uninstall.exe')) -and [datetime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+    }
+    if (Get-ChildItem -LiteralPath $dir -Filter '*.exe' -ErrorAction SilentlyContinue) { throw 'Uninstall left an executable' }
 }
 
 # NSIS requires the unquoted destination to be the last argument, including spaces.
 Invoke-PreviewInstaller $setup "/S /D=$dir"
 Test-PreviewLaunch
-Test-PreviewStore 'initial'
+Test-PreviewStore 'fresh'
 $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
     Where-Object DisplayName -eq $config.productName | Select-Object -First 1
 if (!$entry) { throw 'Preview missing from uninstall list' }
 Write-Output "Uninstall entry: $($entry.DisplayName) $($entry.DisplayVersion) icon $($entry.DisplayIcon)"
-Get-ChildItem ([Environment]::GetFolderPath('Programs')) -Recurse -Filter '*Kotoba*.lnk' |
-    ForEach-Object { Write-Output "Start menu link: $($_.Name)" }
+$links = @(Get-ChildItem ([Environment]::GetFolderPath('Programs')) -Recurse -Filter '*Kotoba*.lnk')
+if (!$links.Count -or !$entry.DisplayIcon) { throw 'Missing Start menu link or uninstall icon' }
+$links | ForEach-Object { Write-Output "Start menu link: $($_.Name)" }
+Uninstall-Preview
+Test-PreviewStore 'fresh'
+# Preserve the clean-install profile separately before starting a real W2 upgrade.
+Move-Item -LiteralPath $data -Destination ($data + '.clean-' + [guid]::NewGuid())
+Invoke-PreviewInstaller $legacy "/S /D=$dir"
+Test-PreviewLaunch -OldVersion
+Test-PreviewStore 'w2'
+Invoke-PreviewInstaller $setup "/S /D=$dir"
+Test-PreviewLaunch -ExpectBackup
+Test-PreviewStore 'upgraded'
 Invoke-PreviewInstaller $setup "/S /D=$dir"
 Test-PreviewLaunch -ExpectBackup
 Test-PreviewStore 'reinstall'
-Invoke-PreviewInstaller (Join-Path $dir 'uninstall.exe') '/S'
-$deadline = [datetime]::UtcNow.AddSeconds(30)
-while ((Test-Path (Join-Path $dir 'uninstall.exe')) -and [datetime]::UtcNow -lt $deadline) {
-    Start-Sleep -Milliseconds 500
-}
-if (Get-ChildItem -LiteralPath $dir -Filter '*.exe' -ErrorAction SilentlyContinue) { throw 'Uninstall left an executable' }
+Uninstall-Preview
 Test-PreviewStore 'uninstall'
+Invoke-PreviewInstaller $setup "/S /D=$dir"
+Test-PreviewLaunch -ExpectBackup
+Test-PreviewStore 'installed again after uninstall'
+Uninstall-Preview
+Test-PreviewStore 'final uninstall'
 Write-Output 'NSIS preview lifecycle passed'

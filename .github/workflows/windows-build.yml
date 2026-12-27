@@ -28,7 +28,12 @@ jobs:
     name: Windows MSVC build
     runs-on: windows-latest
     env:
-      PACKAGE_INSTALLERS: ${{ (inputs.installers || github.ref == 'refs/heads/feature/windows-client') && 'true' || 'false' }}
+      # main has no Windows workflow to dispatch. Only explicit candidate commits
+      # on the development branch should also execute packaging and lifecycle checks.
+      PACKAGE_INSTALLERS: >-
+        ${{ (inputs.installers || github.ref == 'refs/heads/feature/windows-client' ||
+             (github.ref == 'refs/heads/feature/windows-0.3' && startsWith(github.event.head_commit.message, '[windows-rc] ')))
+             && 'true' || 'false' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -40,7 +45,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ env.PACKAGE_INSTALLERS == 'true' && '0' || '2' }}
 
       - name: Set up Node 26
         uses: actions/setup-node@v7
@@ -113,6 +118,10 @@ jobs:
         working-directory: windows/src-tauri
         run: cargo test --locked -- --nocapture
 
+      - name: Compare W1 and candidate on this Windows host
+        if: env.PACKAGE_INSTALLERS == 'true'
+        run: python tools/compare-performance.py --output performance.json
+
       - name: Tauri Windows build
         run: |
           if ($env:PACKAGE_INSTALLERS -eq 'true') {
@@ -155,7 +164,17 @@ jobs:
             if ($file.Length -le 0) { throw "Empty output: $($file.FullName)" }
             Write-Output "$($file.FullName) | $($file.Length) bytes"
             Get-FileHash $file.FullName -Algorithm SHA256 | Format-List
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            Write-Output "Authenticode $($file.Name) $($signature.Status)"
+            if ($signature.Status -notin 'NotSigned', 'Valid') { throw 'Unexpected signature status' }
           }
+
+      - name: Verify fresh install, W2 upgrade, reinstall, uninstall and recovery
+        if: env.PACKAGE_INSTALLERS == 'true'
+        timeout-minutes: 10
+        env:
+          KOTOBA_CI_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tools/preview-smoke.ps1
 
       - name: Upload Windows artifacts
         if: env.PACKAGE_INSTALLERS == 'true'
@@ -168,10 +187,3 @@ jobs:
             windows/src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
           retention-days: 7
-
-      - name: Verify preview install, launch, reinstall and uninstall
-        if: env.PACKAGE_INSTALLERS == 'true'
-        timeout-minutes: 8
-        env:
-          KOTOBA_CI_ENVIRONMENT: ${{ runner.environment }}
-        run: ./tools/preview-smoke.ps1

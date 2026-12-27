@@ -10,7 +10,10 @@ pub(super) const MIGRATIONS: &[(u32, &str)] = &[
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> Result<()> {
-    apply_plan(connection, MIGRATIONS)?;
+    migrate(connection, MIGRATIONS, validate)
+}
+
+fn validate(connection: &Connection) -> Result<()> {
     // Validate the current shape as well as the version marker; never recreate a
     // malformed existing database. Future migrations extend this validation.
     for statement in [
@@ -27,7 +30,17 @@ pub(super) fn apply(connection: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn apply_plan(connection: &mut Connection, plan: &[(u32, &str)]) -> Result<()> {
+    // Fixtures sometimes end at an older schema, where the full shape is absent.
+    migrate(connection, plan, |_| Ok(()))
+}
+
+fn migrate(
+    connection: &mut Connection,
+    plan: &[(u32, &str)],
+    validate: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<()> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let supported = plan.last().map_or(0, |(version, _)| *version);
@@ -53,6 +66,8 @@ pub(super) fn apply_plan(connection: &mut Connection, plan: &[(u32, &str)]) -> R
         transaction.pragma_update(None, "user_version", next)?;
         version = i64::from(*next);
     }
+    // A failed shape check must roll back both DDL and user_version.
+    validate(&transaction)?;
     transaction.commit()?;
     Ok(())
 }
