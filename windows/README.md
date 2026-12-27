@@ -1,6 +1,6 @@
 # Kotoba Windows Client
 
-**Kotoba Preview 0.3.0 · Windows x64** — W3 development branch. The downloadable preview remains at W2. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
+**Kotoba Preview 0.3.0 · Windows x64** — W4 development branch. The downloadable preview remains at W2. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
 
 Use the NSIS setup executable for the per-user trial. MSI is an alternative for installer validation. Install only one of the two. A first installation may need internet access to download WebView2. See [Tauri Windows installer options](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options). The app uses a bundled vocabulary and runs locally. Export a Windows backup before removing the preview.
 
@@ -13,6 +13,12 @@ The client uses Tauri 2, Svelte 5, TypeScript and Rust. SvelteKit uses the stati
 Press Esc during study to pause. Closing the window also preserves the last committed step. Choose **继续学习** on 今日学习 to resume the same group, including card side, retry order, spelling questions, hints and submitted answers. Unsubmitted text and IME composition are never stored. Starting another group requires confirmation. Discarding a paused group keeps its committed ratings.
 
 One group can be active per local database. Each rating updates the schedule, review log and position in one transaction. Resuming in another window invalidates older commands. A changed word, progress record or review log can invalidate the group after an edit or restore. The home screen offers to clear the invalid checkpoint.
+
+## Mistake practice
+
+On 今日学习, use 错词强化 for mistakes in the selected book today or over the last seven local calendar days. The study summary uses only the completed group's log IDs. On 学习统计, the 练习 button beside a frequently forgotten word uses that word's full history.
+
+Choose a mixed set or focus on meaning, spelling or kana. Each group contains up to ten distinct words. An incorrect answer or a hint adds one automatic retry. At the end, choose to practice the remaining words again. Practice stays in memory and leaves the formal schedule, history, backup state and paused study group unchanged.
 
 ## Local automatic backups
 

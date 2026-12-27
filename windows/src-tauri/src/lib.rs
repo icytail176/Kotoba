@@ -163,6 +163,7 @@ pub fn run() -> tauri::Result<()> {
             browse_words,
             browse_search,
             word_detail,
+            study::ipc::practice_history,
             study::ipc::study_availability,
             study::ipc::study_start,
             study::ipc::study_notice,

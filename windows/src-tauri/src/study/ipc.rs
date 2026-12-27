@@ -5,7 +5,12 @@ use super::{
     service,
     time::{self, LocalTimeContextProvider, SystemLocalTimeContextProvider},
 };
-use crate::db::{models::*, Database};
+use crate::db::{
+    models::*,
+    practice::{PracticeWord, Source},
+    Database,
+};
+use crate::srs::models::DAY_MICROS;
 use std::sync::{Mutex, MutexGuard};
 fn lock<'a>(database: &'a tauri::State<'_, Mutex<Database>>) -> Result<MutexGuard<'a, Database>> {
     database.lock().map_err(|_| StudyError {
@@ -100,4 +105,18 @@ pub(crate) fn study_favorite(
     database: tauri::State<'_, Mutex<Database>>,
 ) -> Result<bool> {
     service::favorite(&mut *lock(&database)?, word_id, expected, time::now()?)
+}
+
+#[tauri::command]
+pub(crate) fn practice_history(
+    source: Source,
+    database: tauri::State<'_, Mutex<Database>>,
+) -> Result<Vec<PracticeWord>> {
+    let now = time::now()?;
+    // The normal scheduling context only looks back three days.
+    let context = SystemLocalTimeContextProvider.context_between(
+        Timestamp(now.0 - 9 * DAY_MICROS),
+        Timestamp(now.0 + 2 * DAY_MICROS),
+    )?;
+    lock(&database)?.practice_history(source, now, &context.calendar)
 }

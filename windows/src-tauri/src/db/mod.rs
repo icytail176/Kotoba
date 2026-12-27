@@ -5,6 +5,7 @@ pub mod csv;
 pub mod history;
 mod migrations;
 pub mod models;
+pub(crate) mod practice;
 pub mod product_mutations;
 pub mod product_reads;
 pub mod quality;

@@ -54,20 +54,25 @@ export interface RoundSummary {
     usedHintCount: number;
 }
 const phaseResult = (): PhaseResult => ({ requiresSpelling: false, wrongCount: 0, usedHint: false, requeueCount: 0, passedFirstTry: false, passedRetry: false });
+export type PromptWord = Pick<Card["word"], "id" | "expression" | "reading" | "meaningChinese" | "exampleJapanese" | "exampleChinese">;
+export function makeQuestion(word: PromptWord, direction: Direction): Question | null {
+    const expression = trimText(word.expression), reading = trimText(word.reading);
+    const prompt = trimText(direction === "meaningToExpression" ? word.meaningChinese : expression);
+    const expected = direction === "meaningToExpression" ? expression : reading;
+    if (!prompt || !expected || !expression || !reading || (direction === "expressionToReading" && !containsHan(expression)))
+        return null;
+    return {
+        wordId: word.id, direction, prompt, expected, reading: word.reading, meaning: word.meaningChinese,
+        context: trimText(word.exampleJapanese).split(expression).join("＿＿＿＿"), exampleChinese: word.exampleChinese
+    };
+}
 export function questions(cards: Card[], direction: Direction): Question[] {
     const seen = new Set<string>();
     return cards.flatMap(({ word, expectedProgress }) => {
-        if (seen.has(word.id) || expectedProgress?.state === "suspended")
-            return [];
+        if (seen.has(word.id) || expectedProgress?.state === "suspended") return [];
         seen.add(word.id);
-        const expression = trimText(word.expression), reading = trimText(word.reading);
-        const prompt = trimText(direction === "meaningToExpression" ? word.meaningChinese : expression);
-        const expected = direction === "meaningToExpression" ? expression : reading;
-        if (!prompt || !expected || !expression || !reading || (direction === "expressionToReading" && !containsHan(expression)))
-            return [];
-        const example = trimText(word.exampleJapanese);
-        const target = expression;
-        return [{ wordId: word.id, direction, prompt, expected, reading: word.reading, meaning: word.meaningChinese, context: example.split(target).join("＿＿＿＿"), exampleChinese: word.exampleChinese }];
+        const question = makeQuestion(word, direction);
+        return question ? [question] : [];
     });
 }
 export class SpellingSession {

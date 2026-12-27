@@ -1,4 +1,5 @@
 <script lang="ts">
+import PracticeEntry from "../practice/PracticeEntry.svelte";
 import { onMount, tick } from "svelte";
 import { vocabularyService } from "$lib/services/vocabulary";
 import { studyService } from "$lib/services/study";
@@ -153,7 +154,9 @@ function execute(command: Command) { switch (command.kind) {
         break;
     default: searchHandle?.command(command.kind);
 } }
-function keydown(event: KeyboardEvent) { const target = event.target as HTMLElement | null; const editing = !!target?.closest("input,textarea,select,[contenteditable=true]"); const command = dispatchKey(event, { phase: view.phase, editing, spellingInput: target?.id === "study-answer", composing: ime.active, dialog: !!document.querySelector("dialog[open]"), pending: view.pending || preferencesPending || !!view.retryKind, revealed: view.revealed, platform, hasSecondaryPage: (view.card?.word.conjugation?.forms.length??0)>1, searchFocused: target?.id === "study-home-search" }); if (command) {
+function keydown(event: KeyboardEvent) { const target = event.target as HTMLElement | null;
+    if (view.phase === "summary" && event.key === "Enter" && target?.closest("button")) return;
+    const editing = !!target?.closest("input,textarea,select,[contenteditable=true]"); const command = dispatchKey(event, { phase: view.phase, editing, spellingInput: target?.id === "study-answer", composing: ime.active, dialog: !!document.querySelector("dialog[open]"), pending: view.pending || preferencesPending || !!view.retryKind, revealed: view.revealed, platform, hasSecondaryPage: (view.card?.word.conjugation?.forms.length??0)>1, searchFocused: target?.id === "study-home-search" }); if (command) {
     event.preventDefault();
     execute(command);
 } }
@@ -194,6 +197,9 @@ onMount(() => { platform = navigator.platform.toLowerCase().includes("mac") ? "m
   {#if loading}<p role="status">正在读取当前词书…</p>{:else if availability}<div class="metrics">{#each [["剩余新词",availability.newCount],["当前待复习",availability.dueCount],["词书总词数",availability.totalCount],["复习中",availability.reviewingCount],["已熟练",availability.masteredCount]] as [label,value]}<p><strong>{value}</strong><span>{label}</span></p>{/each}</div>{/if}
   <div class="group-settings"><label>每组新词 <input type="number" min="1" max="100" bind:value={newLimit} onchange={saveCounts} disabled={preferencesPending} aria-label="每组新词数量" /></label><label>每组复习 <input type="number" min="1" max="200" bind:value={reviewLimit} onchange={saveCounts} disabled={preferencesPending} aria-label="每组复习数量" /></label></div>
   <div class="entries"><button onclick={()=>start("newWordsOnly")} disabled={loading||preferencesPending||!availability?.newCount}>学习新词 <kbd>L</kbd></button><button onclick={()=>start("dueReviewsOnly")} disabled={loading||preferencesPending||!availability?.dueCount}>复习旧词 <kbd>R</kbd></button></div>
+  {#if bookId}
+   <PracticeEntry source={{kind:"book",bookId,period:"lastWeek"}} title={books.find(b=>b.id===bookId)?.name ?? "当前词书"} {revision} />
+  {/if}
   <Forecast {bookId} {revision} /><HomeExtras {bookId} {revision} />
  </div></div>
 {:else}
