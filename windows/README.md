@@ -2,11 +2,11 @@
 
 **[Kotoba 0.3.0 for Windows 11 x64](https://github.com/icytail176/Kotoba/releases/tag/v0.3.0)** · [Download the unsigned installer](https://github.com/icytail176/Kotoba/releases/download/v0.3.0/Kotoba-0.3.0-Windows-x64-setup.exe)
 
-The published installer is the verified W6 build. Windows still lists it as **Kotoba Preview 0.3.0**. Check 设置 for W6. The installer keeps the W2 identity and stores data in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds use the `development` subdirectory.
+Launch **Kotoba** from the Start menu. 设置 → 关于 Kotoba shows Windows 0.3.0. The application identifier stays unchanged so existing profiles in `%APPDATA%\com.fumi.kotoba.windows.preview` remain accessible. Debug builds use the `development` subdirectory.
 
-Before upgrading from W2, export a Windows JSON backup, quit the app and copy the entire data directory to a safe location. Run the EXE to install for the current user. Setup may need internet access for [WebView2](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options). The bundled vocabulary works offline. Windows and macOS have separate backup formats. Use CSV to transfer vocabulary.
+Before updating, export a Windows JSON backup, quit the app and copy the entire data directory to a safe location. Run the EXE and accept the default installation location. An older installation may have a separate shortcut. Open only **Kotoba** to avoid running two versions against the same profile. Setup may need internet access for [WebView2](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options). The bundled vocabulary works offline. Windows and macOS have separate backup formats. Use CSV to transfer vocabulary.
 
-The [W6 release run](https://github.com/icytail176/Kotoba/actions/runs/52079184102) tested an upgrade from the original W2 installer. After retirement of that download, the hosted smoke test recreates the W2 database from commit `40b9f6e` and tests migration, WebView2 startup, backup recovery, reinstall and uninstall on a disposable Windows runner. Windows 11 desktop interaction, display scaling and Microsoft IME still require hands-on checks.
+The [Windows release checks](https://github.com/icytail176/Kotoba/actions/runs/52093032730) verify the installed executable, window title in the launch log, Start menu shortcut and uninstall entry. The hosted smoke test recreates the W2 database from commit `40b9f6e` and tests migration, WebView2 startup, backup recovery, reinstall and uninstall on a disposable Windows runner. Windows 11 desktop interaction, display scaling and Microsoft IME still require hands-on checks.
 
 The client uses Tauri 2, Svelte 5, TypeScript and Rust. SvelteKit uses the static adapter and Vite.
 

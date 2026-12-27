@@ -20,9 +20,9 @@ Kotoba 是为中文使用者设计的日语背词应用，支持 macOS 和 Windo
 
 ### Windows 11 x64
 
-Windows 版支持每日目标、暂停续学、错词强化和自动备份。安装包未签名，首次安装若缺少 WebView2，需要联网下载。安装后名称仍为 **Kotoba Preview**，在「设置 → 关于 Kotoba」中可看到「W6 发布候选版」。
+Windows 版支持每日目标、暂停续学、错词强化和自动备份。安装包未签名，首次安装若缺少 WebView2，需要联网下载。安装后请从开始菜单打开 **Kotoba**，在「设置 → 关于 Kotoba」中查看 Windows 0.3.0。
 
-**从 W2 升级**　先导出 Windows JSON 备份，退出应用，再将 `%APPDATA%\com.fumi.kotoba.windows.preview` 整个文件夹复制到安全位置。运行上方 EXE 后，数据库将从版本 4 升至 5，W2 无法再打开升级后的数据库。两端不自动同步，JSON 备份不互通。可用 CSV 转移单词。
+**更新旧版**　先导出 Windows JSON 备份，退出应用，再将 `%APPDATA%\com.fumi.kotoba.windows.preview` 整个文件夹复制到安全位置。运行上方 EXE，使用默认安装位置。新版沿用原数据目录。若开始菜单中有两个入口，请只打开 **Kotoba**。从 W2 升级后，旧版无法读取更新后的数据库。两端不自动同步，JSON 备份不互通。可用 CSV 转移单词。
 
 [Windows 使用指南](windows/README.md)
 
@@ -167,9 +167,9 @@ Kotoba は、中国語話者向けの日本語学習アプリで、macOS と Win
 
 ### Windows 11 x64
 
-Windows 版では、毎日の目標設定、学習の中断と再開、苦手な単語の練習、自動バックアップが使えます。インストーラーは未署名です。WebView2 がない場合は初回インストール時にネット接続が必要です。アプリ名は **Kotoba Preview** のままで、「设置 → 关于 Kotoba」に「W6 发布候选版」と表示されます。
+Windows 版では、毎日の目標設定、学習の中断と再開、苦手な単語の練習、自動バックアップが使えます。インストーラーは未署名です。WebView2 がない場合は初回インストール時にネット接続が必要です。スタートメニューから **Kotoba** を起動し、「设置 → 关于 Kotoba」で Windows 0.3.0 と表示されることを確認してください。
 
-**W2 からの更新**　Windows 版の JSON バックアップを書き出して終了し、`%APPDATA%\com.fumi.kotoba.windows.preview` フォルダー全体を別の場所にコピーしてください。上の EXE を実行するとデータベースがバージョン 4 から 5 に更新され、W2 では開けなくなります。両 OS 間の自動同期はなく、JSON バックアップに互換性はありません。単語の移行には CSV を使えます。
+**旧版からの更新**　Windows 版の JSON バックアップを書き出して終了し、`%APPDATA%\com.fumi.kotoba.windows.preview` フォルダー全体を別の場所にコピーしてください。上の EXE を実行し、既定の場所にインストールします。データの保存先は変わりません。スタートメニューに 2 つの項目がある場合は **Kotoba** のみを起動してください。W2 では更新後のデータベースを開けません。両 OS 間の自動同期はなく、JSON バックアップに互換性はありません。単語の移行には CSV を使えます。
 
 [Windows 版ガイド](windows/README.md)
 
@@ -347,9 +347,9 @@ Kotoba is a macOS and Windows app for Chinese-speaking learners of Japanese. Pra
 
 ### Windows 11 x64
 
-Windows supports daily goals, session resume, mistake practice and automatic backups. The installer is unsigned. Setup needs internet access if WebView2 is missing. Windows still lists the app as **Kotoba Preview**. Look for “W6 发布候选版” under 设置 → 关于 Kotoba.
+Windows supports daily goals, session resume, mistake practice and automatic backups. The installer is unsigned. Setup needs internet access if WebView2 is missing. Open **Kotoba** from the Start menu. 设置 → 关于 Kotoba shows Windows 0.3.0.
 
-**Upgrading from W2**　Export a Windows JSON backup, quit the app and copy the entire `%APPDATA%\com.fumi.kotoba.windows.preview` folder to a safe location. Run the EXE above. The database upgrades from version 4 to 5 and can no longer be opened by W2. There is no cross-device sync. Windows and macOS use incompatible JSON backups. Use CSV to transfer vocabulary.
+**Upgrading**　Export a Windows JSON backup, quit the app and copy the entire `%APPDATA%\com.fumi.kotoba.windows.preview` folder to a safe location. Run the EXE above and use the default installation location. Kotoba reuses your data folder. If you see two Start menu entries, open only **Kotoba**. W2 cannot open the upgraded database. There is no cross-device sync. Windows and macOS use incompatible JSON backups. Use CSV to transfer vocabulary.
 
 [Windows guide](windows/README.md)
 
