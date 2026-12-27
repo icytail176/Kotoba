@@ -55,6 +55,30 @@ impl Database {
             .connection
             .query_row("SELECT min(reviewed_at) FROM review_logs", [], |r| r.get(0))?)
     }
+    /// Seek the newest rating before each local midnight via logs_by_date.
+    /// A busy day costs a single index lookup, and a missing today yields zero.
+    pub(crate) fn current_streak(&self, now: Timestamp, calendar: &CalendarContext) -> Result<u32> {
+        let mut last = self
+            .connection
+            .prepare_cached("SELECT max(reviewed_at) FROM review_logs WHERE reviewed_at<=?1")?;
+        let mut upper = now;
+        let mut streak = 0;
+        loop {
+            let start = calendar.day_start(upper).map_err(calendar_error)?;
+            let latest: Option<Timestamp> = last.query_row([upper], |r| r.get(0))?;
+            if !latest.is_some_and(|t| t.0 >= start.0) {
+                break;
+            }
+            streak += 1;
+            upper = Timestamp(
+                start
+                    .0
+                    .checked_sub(1)
+                    .ok_or(DatabaseError::InvalidData("invalid midnight"))?,
+            );
+        }
+        Ok(streak)
+    }
     pub fn forecast(
         &self,
         now: Timestamp,
@@ -90,7 +114,7 @@ impl Database {
             .add_days(today, -i64::from(days - 1))
             .map_err(calendar_error)?;
         let end = calendar.add_days(today, 1).map_err(calendar_error)?;
-        let (today_new_word_count,today_review_count)=self.connection.query_row("SELECT count(DISTINCT CASE WHEN previous_state='new' THEN word_id END),coalesce(sum(previous_state!='new'),0) FROM review_logs WHERE reviewed_at>=?1 AND reviewed_at<?2",params![today,end],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let (today_new_word_count,today_review_count)=self.connection.query_row("SELECT count(DISTINCT CASE WHEN previous_state='new' THEN word_id END),coalesce(sum(previous_state!='new'),0) FROM review_logs WHERE reviewed_at>=?1 AND reviewed_at<=?2",params![today,now],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let (total_learned_word_count, total_review_count) = self.connection.query_row(
             "SELECT count(DISTINCT word_id),count(*) FROM review_logs",
             [],
@@ -100,34 +124,7 @@ impl Database {
         let period_newly_learned_word_count=self.connection.query_row("SELECT count(*) FROM (SELECT min(reviewed_at) AS first FROM review_logs GROUP BY word_id) WHERE first>=?1 AND first<?2",params![start,end],|r|r.get(0))?;
         self.connection.create_scalar_function("statistics_han",1,FunctionFlags::SQLITE_UTF8|FunctionFlags::SQLITE_DETERMINISTIC,|ctx|Ok(ctx.get::<String>(0)?.chars().any(|c|matches!(c as u32,0x3400..=0x4dbf|0x4e00..=0x9fff|0xf900..=0xfaff|0x20000..=0x2fa1f))))?;
         let (spelling_passed,spelling_eligible)=self.connection.query_row("SELECT coalesce(sum((l.spelling_wrong_count=0)+(statistics_han(w.japanese) AND l.reading_wrong_count=0)),0),coalesce(sum(1+statistics_han(w.japanese)),0) FROM review_logs l JOIN vocabulary_words w ON w.id=l.word_id WHERE w.is_archived=0 AND l.next_state!='suspended' AND trim(coalesce(l.question_direction_raw_value,''))!='' AND l.reviewed_at>=?1 AND l.reviewed_at<?2",params![start,end],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let rules = calendar.clone();
-        self.connection.create_scalar_function(
-            "statistics_day",
-            1,
-            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-            move |ctx| {
-                rules
-                    .day_index(Timestamp(ctx.get(0)?))
-                    .map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))
-            },
-        )?;
-        let current_streak_days = (|| -> Result<u32> {
-            let mut stmt=self.connection.prepare("SELECT DISTINCT statistics_day(reviewed_at) FROM review_logs WHERE reviewed_at<?1 ORDER BY 1 DESC")?;
-            let mut rows = stmt.query([end])?;
-            let mut cursor = calendar.day_index(now).map_err(calendar_error)?;
-            let mut count = 0;
-            while let Some(row) = rows.next()? {
-                let day: i64 = row.get(0)?;
-                if day != cursor {
-                    break;
-                }
-                count += 1;
-                cursor -= 1;
-            }
-            Ok(count)
-        })();
-        self.connection.remove_function("statistics_day", 1)?;
-        let current_streak_days = current_streak_days?;
+        let current_streak_days = self.current_streak(now, calendar)?;
         let mut daily_activity = Vec::new();
         for index in 0..days {
             let day = calendar

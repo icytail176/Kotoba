@@ -22,6 +22,14 @@ export interface Card {
 export type Mode = "mixed" | "newWordsOnly" | "dueReviewsOnly";
 export type Phase = "idle" | "loadingWords" | "flashcard" | "flashcardRetry" | "spellingExpression" | "spellingReading" | "emptyQueue" | "summary" | "cancelled" | "error" | "completed";
 export interface Availability {
+    now: number;
+    dayStart: number;
+    refreshAt: number;
+    nextStep: number | null;
+    learned: number;
+    reviews: number;
+    forgotten: number;
+    streak: number;
     newCount: number;
     dueCount: number;
     totalCount: number;

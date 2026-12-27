@@ -1,7 +1,7 @@
 use super::{
     checkpoint,
     models::*,
-    queue::{self, QueuePolicy},
+    queue::QueuePolicy,
     service,
     time::{self, LocalTimeContextProvider, SystemLocalTimeContextProvider},
 };
@@ -22,16 +22,18 @@ fn lock<'a>(database: &'a tauri::State<'_, Mutex<Database>>) -> Result<MutexGuar
 pub(crate) fn study_availability(
     book_id: Id,
     database: tauri::State<'_, Mutex<Database>>,
-) -> Result<Availability> {
+) -> Result<super::daily::Snapshot> {
     let now = time::now()?;
-    let context = SystemLocalTimeContextProvider.context(now)?;
-    queue::availability(
-        &*lock(&database)?,
-        book_id,
-        now,
-        &context.calendar,
-        context.name,
-    )
+    let db = lock(&database)?;
+    let oldest = db.earliest_log()?.unwrap_or(now);
+    let start = oldest
+        .0
+        .min(now.0)
+        .checked_sub(3 * DAY_MICROS)
+        .ok_or_else(StudyError::timezone)?;
+    let context = SystemLocalTimeContextProvider
+        .context_between(Timestamp(start), Timestamp(now.0 + 3 * DAY_MICROS))?;
+    super::daily::snapshot(&db, book_id, now, &context.calendar, context.name)
 }
 #[tauri::command]
 pub(crate) fn study_start(

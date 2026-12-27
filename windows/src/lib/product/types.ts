@@ -116,6 +116,8 @@ export interface Statistics {
 }
 export interface AppSettings {
     formatVersion: 1;
+    dailyGoalEnabled: boolean;
+    dailyNewWordGoal: number;
     dailyNewWordCount: number;
     dailyReviewWordCount: number;
     randomizesStudyOrder: boolean;

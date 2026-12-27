@@ -1,12 +1,20 @@
 # Kotoba Windows Client
 
-**Kotoba Preview 0.3.0 · Windows x64** — W4 development branch. The downloadable preview remains at W2. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
+**Kotoba Preview 0.3.0 · Windows x64** — W5 development branch. The downloadable preview remains at W2. The preview uses its own installer identity and stores its database and settings in `%APPDATA%\com.fumi.kotoba.windows.preview`. Debug builds default to the `development` subdirectory. No existing user database is automatically imported.
 
 Use the NSIS setup executable for the per-user trial. MSI is an alternative for installer validation. Install only one of the two. A first installation may need internet access to download WebView2. See [Tauri Windows installer options](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options). The app uses a bundled vocabulary and runs locally. Export a Windows backup before removing the preview.
 
 The hosted Windows smoke test uses a disposable profile, installs to a path containing Chinese characters and spaces, launches the app, checks WebView2 and the preview database, then verifies a synthetic favorite survives reinstall and uninstall. Windows 11 desktop interaction, display scaling and Microsoft IME still require hands-on checks.
 
 The client uses Tauri 2, Svelte 5, TypeScript and Rust. SvelteKit uses the static adapter and Vite.
+
+## Today's plan
+
+On 今日学习, press Enter to follow the recommendation. A paused group takes priority, including one from another book. Otherwise Kotoba offers due reviews, then new words within today's goal. Press R for reviews, L for new words or Ctrl+F to search. The dashboard refreshes at the next timed learning step and at local midnight.
+
+Use 调整学习计划 or 设置 to change the daily new-word goal (20 by default) and group sizes (10 new words, 20 reviews). These preferences apply to every book. Each book tracks its own progress. With 15 of 20 learned and no reviews due, the next group contains up to 5 words. After reaching the goal or turning it off, choose the number of new words each time. The choice leaves the defaults unchanged.
+
+New words count distinct words first rated from the new state today. Reviews count formal ratings on previously studied words. Due counts words available now. Today's forecast also includes later timed steps. The streak spans all books and requires a rating today. Practice and retry rounds leave the counts unchanged.
 
 ## Resume a study session
 

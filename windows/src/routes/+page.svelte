@@ -16,7 +16,7 @@
 </script>
 <AppShell selected={section} onselect={select}>
   {#key section}
-    {#if section === "今日学习"}<TodayStudy registerLeaveGuard={guard=>{leaveGuard=guard;}} />
+    {#if section === "今日学习"}<TodayStudy manageBooks={()=>select("词书")} registerLeaveGuard={guard=>{leaveGuard=guard;}} />
     {:else if section === "单词管理"}<WordBrowser />
     {:else if section === "词书"}{#if book}<WordBrowser {book} back={() => {void openBook(null);}} />{:else}<Wordbooks open={value => {void openBook(value);}} />{/if}
     {:else if section === "学习统计"}<Statistics />

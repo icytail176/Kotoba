@@ -6,15 +6,29 @@ use std::path::{Path, PathBuf};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppSettings {
     pub format_version: u32,
+    #[serde(default = "goal_enabled")]
+    pub daily_goal_enabled: bool,
+    #[serde(default = "default_goal")]
+    pub daily_new_word_goal: u32,
     pub daily_new_word_count: u32,
     pub daily_review_word_count: u32,
     pub randomizes_study_order: bool,
     pub selected_book_id: Option<Id>,
 }
+// Existing v1 settings keep their group sizes when upgrading.
+fn goal_enabled() -> bool {
+    true
+}
+fn default_goal() -> u32 {
+    20
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             format_version: 1,
+            daily_goal_enabled: goal_enabled(),
+            daily_new_word_goal: default_goal(),
             daily_new_word_count: 10,
             daily_review_word_count: 20,
             randomizes_study_order: true,
@@ -27,6 +41,7 @@ impl AppSettings {
         if self.format_version != 1 {
             return Err("设置文件版本不受支持，原文件已保留。".into());
         }
+        self.daily_new_word_goal = self.daily_new_word_goal.clamp(1, 999);
         self.daily_new_word_count = self.daily_new_word_count.clamp(1, 100);
         self.daily_review_word_count = self.daily_review_word_count.clamp(1, 200);
         Ok(self)
@@ -114,6 +129,30 @@ fn windows_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_settings_keep_group_sizes_and_goal_preferences_survive_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let old=br#"{"formatVersion":1,"dailyNewWordCount":6,"dailyReviewWordCount":15,"randomizesStudyOrder":false,"selectedBookId":null}"#;
+        let file = dir.path().join("settings-v1.json");
+        std::fs::write(&file, old).unwrap();
+        let mut store = SettingsStore::open(dir.path()).unwrap();
+        let mut value = store.get();
+        assert_eq!(std::fs::read(file).unwrap(), old);
+        assert!(value.daily_goal_enabled);
+        assert_eq!(value.daily_new_word_goal, 20);
+        assert_eq!(
+            (value.daily_new_word_count, value.daily_review_word_count),
+            (6, 15)
+        );
+        value.daily_new_word_goal = 0;
+        assert_eq!(store.save(value.clone()).unwrap().daily_new_word_goal, 1);
+        value.daily_goal_enabled = false;
+        value.daily_new_word_goal = 1000;
+        let saved = store.save(value).unwrap();
+        assert_eq!(saved.daily_new_word_goal, 999);
+        assert_eq!(SettingsStore::open(dir.path()).unwrap().get(), saved);
+        assert!(!saved.daily_goal_enabled);
+    }
     #[test]
     fn restart_clamp_and_future_version_preserve_file() {
         let dir = tempfile::tempdir().unwrap();
