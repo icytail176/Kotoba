@@ -14,7 +14,7 @@ $setups = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis' -Filter '*-setu
 if ($setups.Count -ne 1) { throw 'Expected one NSIS preview installer' }
 $setup = $setups[0].FullName
 $before = Join-Path $env:RUNNER_TEMP ("kotoba-before-upgrade-" + [guid]::NewGuid())
-$expected = (Get-FileHash 'src-tauri/target/release/kotoba-windows.exe' -Algorithm SHA256).Hash
+$expected = (Get-Item 'src-tauri/target/release/kotoba-windows.exe').FullName
 $legacy = Join-Path $env:RUNNER_TEMP 'Kotoba-Preview-0.3.0-W2-x64-setup.exe'
 $uri = 'https://github.com/icytail176/Kotoba/releases/download/v0.3.0-windows-w2/Kotoba-Preview-0.3.0-W2-x64-setup.exe'
 Invoke-WebRequest -Uri $uri -OutFile $legacy -MaximumRetryCount 2
@@ -32,9 +32,9 @@ function Test-PreviewLaunch([switch]$ExpectBackup, [switch]$OldVersion) {
     $apps = @(Get-ChildItem -LiteralPath $dir -Filter '*.exe' | Where-Object Name -ne 'uninstall.exe')
     if ($apps.Count -ne 1) { throw 'Expected one installed application' }
     $binary = $apps[0]
-    $installed = (Get-FileHash $binary.FullName -Algorithm SHA256).Hash
-    if ($OldVersion -and $installed -eq $expected) { throw 'Expected the published W2 binary' }
-    if (!$OldVersion -and $installed -ne $expected) { throw 'Candidate did not replace the previous executable' }
+    $original = if ($OldVersion) { 'W2' } else { $expected }
+    python tools/verify-bundle.py $binary.FullName nsis $original
+    if ($LASTEXITCODE -ne 0) { throw 'Installed binary verification failed' }
     $version = $binary.VersionInfo.FileVersionRaw
     if ($version.ToString(3) -ne $config.version) { throw "Unexpected file version $version" }
     Write-Output "Installed $($binary.Name) version $version in Unicode path with spaces"
